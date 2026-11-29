@@ -35,7 +35,7 @@ jobs:
           node --test apps/web/test/browser-entry-suggestions.test.cjs
           node apps/web/tests/customer-search-ranking.test.cjs
           node --test apps/web/test/customer-staff-registration.test.cjs
-          node --test apps/web/test/expenses-live-ledger.test.cjs apps/web/test/maroon-theme.test.cjs apps/web/test/transaction-ist.test.mjs apps/web/test/transaction-expense-category.test.cjs
+          node --test apps/web/test/expenses-live-ledger.test.cjs apps/web/test/maroon-theme.test.cjs apps/web/test/transaction-ist.test.mjs apps/web/test/transaction-expense-category.test.cjs apps/web/test/daily-cash-staff-walkthrough.test.cjs
 
       - name: Verify Card Due attention includes unpaid commission and handles refunds
         run: node --test apps/web/test/card-due-attention.test.cjs
@@ -51,6 +51,10 @@ jobs:
           node --test apps/web/test/follow-ups-ui.test.cjs apps/web/test/follow-up-planned-amount.test.mjs apps/web/test/card-swipe-today-ist.test.mjs apps/web/test/card-swipe-history-date.test.cjs apps/web/test/follow-up-completed-csv.test.mjs
           cd apps/api
           npx vitest run src/reports/card-swipe-report.spec.ts src/transactions/card-swipe-business-date.spec.ts src/finance/payout-charge-guard.spec.ts src/follow-ups/reminder-windows.spec.ts src/follow-ups/follow-ups.service.spec.ts src/follow-ups/customer-summary.spec.ts src/follow-ups/partial-swipes.spec.ts src/follow-ups/completed-report.spec.ts --maxWorkers=1
+
+      - name: Verify Daily Cash drawer and wallet posting safeguards
+        working-directory: apps/api
+        run: npx vitest run src/cash-counter/cash-counter.service.spec.ts src/cash-counter/cash-drawer-flow-audit.spec.ts src/transactions/quick-cash-source-accounts.spec.ts --maxWorkers=1
 
       - name: Build API
         run: npm --prefix apps/api run build

@@ -3597,3 +3597,22 @@ html[data-theme="maroon"] .cash-quick-sheet .bg-violet-50 {
 html[data-theme="maroon"] .cash-quick-sheet .text-violet-700 {
   color: var(--accent);
 }
+
+/* Daily Cash uses the same professional maroon hierarchy as the Card Swipe
+   workspace. The green/red money movement indicators keep their semantics. */
+html[data-theme="maroon"] .cash-desk-page .cash-desk-hero {
+  border-color: #652b42 !important;
+  background:
+    radial-gradient(circle at 86% -8%, rgba(213,106,146,.27), transparent 31rem),
+    linear-gradient(145deg, #301322 0%, #471b30 58%, #692642 100%);
+  color: #fff8fb;
+}
+html[data-theme="maroon"] .cash-desk-page .cash-desk-hero > div:first-child p:last-child {
+  color: #ead0dc;
+}
+html[data-theme="maroon"] .cash-desk-page .cash-desk-hero .cash-desk-now {
+  background: radial-gradient(circle at 0 0, rgba(18,131,84,.12), transparent 20rem);
+}
+html[data-theme="maroon"] .cash-desk-page .cash-desk-hero .cash-desk-now-money {
+  color: #fff8fb !important;
+}

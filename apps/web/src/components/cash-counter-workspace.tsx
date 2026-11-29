@@ -4,12 +4,14 @@ import { SearchableSelect } from "@/components/searchable-select";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { AppShell } from "@/components/app-shell";
 import { QuickCashRushEntryV2 } from "@/components/quick-cash-rush-entry-v2";
 import { CashHistoryChart, CashMovementChart } from "@/components/cash-desk/cash-desk-charts";
 import { FundsAllocationDonut } from "@/components/dashboard/dashboard-charts";
 import { EmptyState, PageLoader, Surface } from "@/components/ui";
 import { apiFetch } from "@/lib/api";
+import { formatTransactionTimeIst, formatTransactionTimeIstShort, formatTransactionDayIst, transactionInputIstToIso } from "@/lib/transaction-ist.mjs";
 import { useRememberedValues } from "@/lib/remembered-values";
 
 type Account={id:string;accountName:string;accountType:string;providerId?:string|null;isActive?:boolean;currentBalance?:string|number};
@@ -277,6 +279,10 @@ export default function CashCounterWorkspace({
   const [pendingCloseConfirm,setPendingCloseConfirm]=useState(false);
   const [roundingApproved,setRoundingApproved]=useState(false);
   const [error,setError]=useState("");
+  const [cashActionNotice,setCashActionNotice]=useState("");
+  // Reuse one key for one quick-cash draft. The API rejects duplicate keys
+  // with the original transaction number instead of posting a second movement.
+  const quickCashRequestKeyRef=useRef<string|null>(null);
   const [saving,setSaving]=useState(false);
   const [loading,setLoading]=useState(true);
   const [range,setRange]=useState<Range>("today");
@@ -954,6 +960,7 @@ export default function CashCounterWorkspace({
   }
 
   function resetQuickCash(){
+    quickCashRequestKeyRef.current=null;
     quickSelectedCustomerRef.current="";setQuickProfile(null);setQuickProfileLoading(false);setQuickDestinationKey("");setQuickAepsAccountId("");setQuickDirection(null);setQuickCashOutType("UPI_QR");setQuickSuccessful(true);setQuickAmount("");setQuickPurpose("TRANSFER");setQuickServiceName("");setQuickServiceProfileId("");setQuickServiceReference("");setQuickServiceReferenceLabel("");setQuickServiceProviderName("");setQuickCommission("");setQuickCommissionOverridden(false);setQuickCommissionMode("CASH");setQuickCommissionCash("");setQuickCashReceived("");setQuickCashReceivedOverridden(false);setQuickTransferTypeId("");setQuickBeneficiaryMode("UPI");setQuickBeneficiaryUpi("");setQuickBankAccountHolder("");setQuickBankAccountNumber("");setQuickBankIfsc("");setQuickServicePaymentMode("CASH");setQuickServicePaymentAccountId("");setQuickServiceFulfillmentMode("INTERNAL");setQuickServicePartnerName("");setQuickServicePartnerCharge("");setQuickServicePartnerPaymentTiming("PAID_NOW");setQuickServicePartnerPaymentAccountId("");setQuickCustomerId("");setQuickCustomerLookup("");setQuickCustomerSuggestions([]);setQuickEbConnections([]);setQuickCustomerSearchLoading(false);setQuickRegisterOpen(false);setQuickRegisterName("");setQuickRegisterMobile("");setQuickRegisterError("");setQuickCustomerName("");setQuickMobile("");setQuickAadhaarLastFour("");setQuickCustomerBank("");setQuickCardLastFour("");setQuickRemarks("");setQuickTransactionAt("");setQuickFieldErrors({});setQuickError("");
   }
   function closeQuickCash(){
@@ -1081,7 +1088,7 @@ export default function CashCounterWorkspace({
 
   async function saveQuickCash(event:FormEvent){
     event.preventDefault();
-    if(!quickDirection||!today||isClosed)return;
+    if(!quickDirection||!today||isClosed||quickSaving)return;
     const amount=Number(quickAmount),commissionAmount=Number(quickCommission||0),commissionCashAmount=quickCommissionMode==="SPLIT"?Number(quickCommissionCash||0):(quickCommissionMode==="CASH"?commissionAmount:0);
     const purpose=quickDirection==="IN"?quickPurpose:"TRANSFER";
     const cashAmountDue=quickDirection==="IN"&&purpose==="TRANSFER"?Math.round(((Number.isFinite(amount)?amount:0)+(Number.isFinite(commissionCashAmount)?commissionCashAmount:0))*100)/100:0;
@@ -1119,11 +1126,15 @@ export default function CashCounterWorkspace({
       return;
     }
     setQuickSaving(true);setQuickFieldErrors({});setQuickError("");setError("");
+    const requestKey=quickCashRequestKeyRef.current||(typeof crypto!=="undefined"&&"randomUUID" in crypto?crypto.randomUUID():"");
+    if(requestKey)quickCashRequestKeyRef.current=requestKey;
     try{
       const beneficiaryDetails=!quickIsEbBill&&quickBeneficiaryMode==="BANK"
         ?serializeBankBeneficiary(quickBankAccountHolder,quickBankAccountNumber,quickBankIfsc)
         :quickBeneficiaryUpi.trim();
-      await apiFetch("/transactions/quick-cash",{method:"POST",body:JSON.stringify({
+      await apiFetch("/transactions/quick-cash",{method:"POST",
+        headers:requestKey?{"idempotency-key":requestKey}:undefined,
+        body:JSON.stringify({
         direction:quickDirection,
         cashAccountId:today.cashAccountId,
         amount,
@@ -1159,16 +1170,31 @@ export default function CashCounterWorkspace({
         customerName:quickCustomerName.trim()||undefined,
         mobileNumber:quickMobile.trim()||undefined,
         remarks:quickRemarks.trim()||undefined,
-        transactionAt:quickDirection==="OUT"&&quickTransactionAt?new Date(quickTransactionAt).toISOString():undefined,
+        transactionAt:quickDirection==="OUT"&&quickTransactionAt?transactionInputIstToIso(quickTransactionAt):undefined,
       })});
       rememberCustomerName(quickCustomerName);
       const returnId=returnCustomerProfileRef.current;
       returnCustomerProfileRef.current="";
       resetQuickCash();
+      setCashActionNotice("Cash entry saved. Review Pending if transfer, provider or settlement details still need completion.");
       if(modalOnly){onModalFinished?.("saved");}
       else if(returnId)router.replace("/customers/"+encodeURIComponent(returnId)+"?saved=quick");
-      else await load(today.cashAccountId);
-    }catch(err){setQuickError(err instanceof Error?err.message:"Failed to save cash entry");}
+      else {
+        // Refresh is not a second financial write. A refresh failure must
+        // NEVER be displayed as "Failed to save cash entry".
+        try{await load(today.cashAccountId);}
+        catch{setCashActionNotice("Cash entry SAVED, but ledger refresh failed. Reopen Daily Cash to verify; do not save again.");}
+      }
+    }catch(err){
+      const message=err instanceof Error?err.message:"Failed to save cash entry";
+      if(message.startsWith("Duplicate request detected: ")){
+        // A previous attempt succeeded but its response may have been lost.
+        resetQuickCash();
+        setCashActionNotice("Already saved as "+message.slice("Duplicate request detected: ".length)+". No second cash entry was posted. Reopen Daily Cash to verify.");
+        if(modalOnly)onModalFinished?.("saved");
+        else void load(today.cashAccountId).catch(()=>{});
+      }else{setQuickError(message);}
+    }
     finally{setQuickSaving(false);}
   }
 
@@ -1205,7 +1231,9 @@ export default function CashCounterWorkspace({
       rememberCustomerName(completeCustomerName);
       setCompletedQuickCashIds((current)=>current.includes(completePendingId)?current:[...current,completePendingId]);
       setCompletePendingId(null);setCompleteSourceAccountId("");setCompleteSourceAllocations([]);setCompletePayoutChargeOverride("");setCompleteProviderCommissionOverride("");setCompleteCommissionAccountId("");setCompleteCommissionAccountOverridden(false);setCompleteBeneficiaryMode("UPI");setCompleteBeneficiaryUpi("");setCompleteBankAccountHolder("");setCompleteBankAccountNumber("");setCompleteBankIfsc("");setCompleteCustomerName("");setCompleteMobile("");setCompleteReference("");setCompleteNotes("");setCompleteError("");
-      await load(cashAccountId);
+      setCashActionNotice("Pending transaction completed and recorded in the original entry. No second cash movement was created.");
+      try{await load(cashAccountId);}
+      catch{setCashActionNotice("Pending completion SAVED, but the ledger refresh failed. Reopen Daily Cash to verify; do not submit again.");}
     }catch(err){setCompleteError(err instanceof Error?err.message:"Failed to complete pending cash entry");}
     finally{setQuickSaving(false);}
   }
@@ -1502,8 +1530,8 @@ export default function CashCounterWorkspace({
             <details className="border-t border-[var(--border)] py-2">
               <summary className="min-h-9 cursor-pointer select-none py-2 text-[11px] font-bold text-[var(--accent)]">More details · note &amp; date/time (optional)</summary>
             {quickDirection==="OUT"?<label className="flex min-h-[58px] items-center gap-3 border-b border-[var(--border)] py-2.5">
-              <span className="w-[76px] shrink-0 text-[10px] font-black uppercase tracking-[.09em] text-[var(--text-muted)]">Date & time</span>
-              <div className="min-w-0 flex-1 text-right"><input type="datetime-local" className="min-h-10 max-w-full bg-transparent p-0 text-right text-[14px] font-bold text-[var(--text)] outline-none" value={quickTransactionAt} onChange={(event)=>setQuickTransactionAt(event.target.value)}/><p className="mt-0.5 text-[9px] font-semibold text-[var(--text-muted)]">Optional · blank uses current time</p></div>
+              <span className="w-[76px] shrink-0 text-[10px] font-black uppercase tracking-[.09em] text-[var(--text-muted)]">Date & time (IST)</span>
+              <div className="min-w-0 flex-1 text-right"><input type="datetime-local" className="min-h-10 max-w-full bg-transparent p-0 text-right text-[14px] font-bold text-[var(--text)] outline-none" value={quickTransactionAt} onChange={(event)=>setQuickTransactionAt(event.target.value)}/><p className="mt-0.5 text-[9px] font-semibold text-[var(--text-muted)]">Optional · 24-hour IST clock; blank uses current IST time</p></div>
             </label>:null}
             <label className="flex min-h-[58px] items-start gap-3 py-3">
               <span className="w-[76px] shrink-0 pt-1 text-[10px] font-black uppercase tracking-[.09em] text-[var(--text-muted)]">Note</span>
@@ -1513,7 +1541,7 @@ export default function CashCounterWorkspace({
           </div>
           <datalist id="cashledger-daily-cash-remembered-names">{rememberedCustomerNames.map(name=><option key={name} value={name}/>)}</datalist>
 
-          {quickError?<div role="alert" className="mt-3 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-bold text-rose-700">{quickError}</div>:null}
+          {quickError?<div role="alert" className="mt-3 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-bold text-rose-700">{quickError}<p className="mt-1 text-xs font-semibold">If the network stopped responding after Save, check the transaction ledger before trying again. A retry of this draft uses the same request key.</p></div>:null}
         </div>
         </div>
         <footer className="shrink-0 border-t border-[var(--border)] bg-[var(--surface)] px-5 py-3 pb-[max(.75rem,env(safe-area-inset-bottom))]">
@@ -1558,7 +1586,14 @@ export default function CashCounterWorkspace({
     <span className="min-[390px]:hidden">{pendingListOpen?"Hide":"Pending"}</span>
     <span className="inline-flex min-h-6 min-w-6 items-center justify-center rounded-full bg-amber-950 px-1.5 text-xs text-white">{pendingQuickCash.length}</span>
   </button>:undefined}><div className="cash-desk-page page-enter mx-auto max-w-[1600px] space-y-3 sm:space-y-5">
-    {error?<div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700">{error}</div>:null}
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3">
+      <div className="min-w-0"><p className="text-[10px] font-extrabold uppercase tracking-[.12em] text-[var(--accent)]">Operations</p>
+        <h1 className="text-[18px] font-black tracking-[-.035em] text-[var(--text)] sm:text-[21px]">Daily Cash</h1>
+        <p className="mt-0.5 text-[11px] font-semibold text-[var(--text-muted)]">Drawer, quick entries, pending completion, cash handover · all times IST</p></div>
+      <Link href="/cash-counter/guide" className="inline-flex min-h-10 items-center rounded-xl border border-[var(--accent)] px-3 py-2 text-[12px] font-extrabold text-[var(--accent)] hover:bg-[var(--accent-soft)]">Staff walkthrough →</Link>
+    </div>
+    {cashActionNotice?<div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-bold text-emerald-800">{cashActionNotice}</div>:null}
+    {error?<div role="alert" className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700">{error}</div>:null}
 
     {cashAccounts.length?<Surface className="overflow-hidden">
       <div className="flex items-center gap-2 px-3 py-2 sm:hidden">
@@ -1609,7 +1644,7 @@ export default function CashCounterWorkspace({
     {today?<>
       <Surface className="cash-desk-hero overflow-hidden">
         <div className="flex flex-col gap-2.5 border-b border-white/10 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
-          <div className="min-w-0"><p className="truncate text-sm font-bold">{today.cashAccount.accountName}{today.openedBy?.fullName?" · "+today.openedBy.fullName:""}</p><p className="mt-0.5 text-[11px] font-semibold text-[#a9bfd5]">{new Date(today.businessDate).toLocaleDateString("en-IN",{day:"numeric",month:"short"})} · {new Date(today.openedAt).toLocaleTimeString("en-IN",{hour:"numeric",minute:"2-digit"})}</p></div>
+          <div className="min-w-0"><p className="truncate text-sm font-bold">{today.cashAccount.accountName}{today.openedBy?.fullName?" · "+today.openedBy.fullName:""}</p><p className="mt-0.5 text-[11px] font-semibold text-[#a9bfd5]">{formatTransactionDayIst(today.businessDate)} · {formatTransactionTimeIst(today.openedAt)}</p></div>
           {!isClosed?<div className="flex flex-wrap items-center gap-2">
             <button type="button" onClick={()=>window.dispatchEvent(new CustomEvent("cashledger:open-quick-cash",{detail:"IN"}))} className="min-h-10 rounded-xl bg-emerald-500 px-3.5 text-xs font-black text-white shadow-sm sm:px-4">↓ Cash In</button>
             <button type="button" onClick={()=>window.dispatchEvent(new CustomEvent("cashledger:open-quick-cash",{detail:"OUT"}))} className="min-h-10 rounded-xl bg-rose-500 px-3.5 text-xs font-black text-white shadow-sm sm:px-4">↑ Cash Out</button>
@@ -1671,7 +1706,7 @@ export default function CashCounterWorkspace({
                 <span>Time</span><span>Service / Particular</span><span className="text-right">Amount</span><span className="text-right">Income</span>
               </div>
               {rows.length?<div className="divide-y divide-[var(--border)]">{pageRows.map(({activity,amount})=><button key={activity.id} type="button" onClick={()=>router.push("/transactions/"+activity.transactionId)} className="grid w-full grid-cols-[72px_minmax(0,1fr)_100px_86px] items-center gap-3 px-4 py-3 text-left transition hover:bg-[var(--surface-soft)]">
-                <span className="text-xs font-semibold text-[var(--text-muted)]">{new Date(activity.transactionAt).toLocaleTimeString("en-IN",{hour:"numeric",minute:"2-digit"})}</span>
+                <span className="text-xs font-semibold text-[var(--text-muted)]">{formatTransactionTimeIstShort(activity.transactionAt)}</span>
                 <span className="min-w-0"><strong className="block truncate text-[14px]">{isCashInTransferService(activity.serviceType)?friendlyService(activity.serviceType):activity.particular}</strong>{isCashInTransferService(activity.serviceType)?<span className="mt-0.5 block truncate text-[10px] font-semibold text-[var(--text-muted)]">{activity.particular}</span>:null}</span>
                 <strong className={"money text-right text-sm "+(side==="IN"?"text-[var(--money-in)]":"text-[var(--money-out)]")}>{money(amount)}</strong>
                 <span className="text-right">{Number(activity.incomeAmount??activity.commissionAmount??0)>0?<><strong className="money block text-sm text-[var(--accent)]">{money(Number(activity.incomeAmount??activity.commissionAmount??0))}</strong><span className="mt-0.5 block text-[9px] font-black uppercase tracking-wide text-[var(--text-muted)]">{Number(activity.serviceIncomeAmount||0)>0?"Service":commissionReceiptLabel(activity)||"Commission"}</span></>:<strong className="money text-sm text-[var(--accent)]">—</strong>}</span>
@@ -1699,7 +1734,7 @@ export default function CashCounterWorkspace({
                 <span>Time</span><span>Service / Particular</span><span className="text-right">Amount</span><span className="text-right">Income</span>
               </div>
               {rows.length?<div className="divide-y divide-[var(--border)]">{pageRows.map(({activity,amount})=><button key={activity.id} type="button" onClick={()=>router.push("/transactions/"+activity.transactionId)} className="grid w-full grid-cols-[58px_minmax(0,1fr)_82px_68px] items-center gap-2 px-3 py-3 text-left">
-                <span className="text-[11px] font-semibold text-[var(--text-muted)]">{new Date(activity.transactionAt).toLocaleTimeString("en-IN",{hour:"numeric",minute:"2-digit"})}</span>
+                <span className="text-[11px] font-semibold text-[var(--text-muted)]">{formatTransactionTimeIstShort(activity.transactionAt)}</span>
                 <span className="min-w-0"><strong className="block truncate text-[13px]">{isCashInTransferService(activity.serviceType)?friendlyService(activity.serviceType):activity.particular}</strong>{isCashInTransferService(activity.serviceType)?<span className="mt-0.5 block truncate text-[9px] font-semibold text-[var(--text-muted)]">{activity.particular}</span>:null}</span>
                 <strong className={"money text-right text-[13px] "+(side==="IN"?"text-[var(--money-in)]":"text-[var(--money-out)]")}>{money(amount)}</strong>
                 <span className="text-right">{Number(activity.incomeAmount??activity.commissionAmount??0)>0?<><strong className="money block text-[13px] text-[var(--accent)]">{money(Number(activity.incomeAmount??activity.commissionAmount??0))}</strong><span className="mt-0.5 block text-[8px] font-black uppercase text-[var(--text-muted)]">{Number(activity.serviceIncomeAmount||0)>0?"Service":commissionReceiptLabel(activity)||"Commission"}</span></>:<strong className="money text-[13px] text-[var(--accent)]">—</strong>}</span>
@@ -1773,7 +1808,7 @@ export default function CashCounterWorkspace({
             const selected=activity.id===selectedActivityId;
             return <button id={"cash-activity-"+activity.id} key={activity.id} type="button" onClick={()=>{setSelectedActivityId(activity.id);router.push("/transactions/"+activity.transactionId);}} className={"cash-activity-row w-full px-4 py-4 text-left transition sm:px-5 "+(selected?"bg-[var(--accent-soft)]":"hover:bg-[var(--surface-soft)]")}>
               <div className="hidden items-center gap-4 xl:grid" style={{gridTemplateColumns:txGridTemplate,minWidth:txTableMinWidth-40}}>
-                {displayedTxColumns.includes("TIME")?<span className="text-[13px] font-semibold text-[var(--text-muted)]">{new Date(activity.transactionAt).toLocaleTimeString("en-IN",{hour:"numeric",minute:"2-digit"})}</span>:null}
+                {displayedTxColumns.includes("TIME")?<span className="text-[13px] font-semibold text-[var(--text-muted)]">{formatTransactionTimeIstShort(activity.transactionAt)}</span>:null}
                 {displayedTxColumns.includes("PARTICULAR")?<div className="min-w-0"><p className="truncate text-[15px] font-bold">{activity.particular}</p><p className="mt-0.5 truncate text-xs text-[var(--text-muted)]">{activity.transactionNumber}</p></div>:null}
                 {displayedTxColumns.includes("SERVICE")?<span className="truncate text-[13px] font-semibold text-[var(--text-muted)]">{friendlyService(activity.serviceType)}</span>:null}
                 {displayedTxColumns.includes("TXN_AMOUNT")?<strong className="money text-right text-sm">{money(activity.transactionAmount)}</strong>:null}
@@ -1789,7 +1824,7 @@ export default function CashCounterWorkspace({
                   <span className="grid h-10 w-10 place-items-center rounded-xl bg-[var(--accent-soft)] text-sm font-black text-[var(--accent)]">₹</span>
                   <div className="min-w-0">
                     <p className="truncate text-[15px] font-bold">{activity.particular}</p>
-                    <p className="mt-0.5 truncate text-[13px] text-[var(--text-muted)]">{friendlyService(activity.serviceType)} · {new Date(activity.transactionAt).toLocaleTimeString("en-IN",{hour:"numeric",minute:"2-digit"})}</p>
+                    <p className="mt-0.5 truncate text-[13px] text-[var(--text-muted)]">{friendlyService(activity.serviceType)} · {formatTransactionTimeIstShort(activity.transactionAt)}</p>
                     <p className="mt-1 truncate text-xs text-[var(--text-muted)]">{activity.transactionNumber}</p>
                   </div>
                   <div className="text-right"><strong className="money block text-[17px] font-black text-[var(--accent)]">{money(Number(activity.incomeAmount??activity.commissionAmount??0))}</strong><span className="mt-0.5 block text-xs font-semibold text-[var(--text-muted)]">{Number(activity.serviceIncomeAmount||0)>0?"Service income":"Commission income"}</span></div>
@@ -1798,7 +1833,7 @@ export default function CashCounterWorkspace({
                   <span className={"grid h-10 w-10 place-items-center rounded-xl text-sm font-black "+(!activity.cashIn&&!activity.cashOut&&activity.commissionAmount?"bg-[var(--accent-soft)] text-[var(--accent)]":activity.cashIn>=activity.cashOut?"bg-emerald-50 text-emerald-700":"bg-rose-50 text-rose-600")}>{!activity.cashIn&&!activity.cashOut&&activity.commissionAmount?"₹":activity.cashIn>=activity.cashOut?"↓":"↑"}</span>
                   <div className="min-w-0">
                     <p className="truncate text-[15px] font-bold">{activity.particular}</p>
-                    <p className="mt-0.5 truncate text-[13px] text-[var(--text-muted)]">{friendlyService(activity.serviceType)} · {new Date(activity.transactionAt).toLocaleTimeString("en-IN",{hour:"numeric",minute:"2-digit"})}</p>
+                    <p className="mt-0.5 truncate text-[13px] text-[var(--text-muted)]">{friendlyService(activity.serviceType)} · {formatTransactionTimeIstShort(activity.transactionAt)}</p>
                     <p className="mt-1 text-xs text-[var(--text-muted)]">Txn {money(activity.transactionAmount)}{Number(activity.incomeAmount??activity.commissionAmount??0)>0?" · Income "+money(Number(activity.incomeAmount??activity.commissionAmount??0)):""}{Number(activity.providerCommissionAmount||0)>0?" · Provider earned +"+cashMoney(activity.providerCommissionAmount||0):""}{activity.providerFeeAmount?" · Provider −"+money(activity.providerFeeAmount):""}{activity.payoutChargeAmount?" · Payout cost −"+money(activity.payoutChargeAmount):""}{activity.profitAmount!==undefined?" · Net earning "+money(activity.profitAmount):""}</p>
                   </div>
                   <div className="text-right">
@@ -1834,7 +1869,7 @@ export default function CashCounterWorkspace({
               <div className="min-w-0 flex-1">
                 <span className={"inline-flex rounded-full px-2.5 py-1 text-[10px] font-black "+(item.direction==="IN"?"bg-emerald-50 text-emerald-700":"bg-rose-50 text-rose-700")}>{item.direction==="IN"?"Cash In":cashOutTypeLabel(item.cashOutType)}</span>
                 <p className="mt-1.5 truncate text-sm font-extrabold">{item.customerName||item.mobileNumber||"Walk-in customer"}</p>
-                <p className="mt-0.5 truncate text-[11px] font-semibold text-[var(--text-muted)]">{item.transaction.transactionNumber} · {new Date(item.transaction.transactionAt).toLocaleTimeString("en-IN",{hour:"numeric",minute:"2-digit"})}</p>
+                <p className="mt-0.5 truncate text-[11px] font-semibold text-[var(--text-muted)]">{item.transaction.transactionNumber} · {formatTransactionTimeIstShort(item.transaction.transactionAt)}</p>
                 {item.customerBankName?<p className="mt-0.5 truncate text-[11px] text-[var(--text-muted)]">{item.customerBankName}</p>:null}
               </div>
               <div className="shrink-0 text-right">
@@ -1853,7 +1888,7 @@ export default function CashCounterWorkspace({
               <span className="min-w-0"><strong className="block truncate text-[13px]">{item.customerName||item.mobileNumber||"Walk-in customer"}</strong><span className="mt-0.5 block truncate text-[10px] font-semibold text-[var(--text-muted)]">{item.transaction.transactionNumber}{item.customerBankName?" · "+item.customerBankName:""}</span></span>
               <strong className="money text-right text-[13px]">{money(item.amount)}</strong>
               <span className="text-right">{Number(item.commissionAmount)>0?<><strong className="money block text-[12px] text-[var(--accent)]">{money(item.commissionAmount)}</strong><span className="mt-0.5 block text-[9px] font-bold text-[var(--text-muted)]">{item.cashOutType==="MICRO_ATM"?"Settle later":commissionBreakdownLabel(Number(item.commissionAmount),item.commissionMode,item.commissionCashAmount)}</span></>:<span className="text-xs text-[var(--text-muted)]">—</span>}</span>
-              <span className="text-right text-[11px] font-semibold text-[var(--text-muted)]">{new Date(item.transaction.transactionAt).toLocaleTimeString("en-IN",{hour:"numeric",minute:"2-digit"})}</span>
+              <span className="text-right text-[11px] font-semibold text-[var(--text-muted)]">{formatTransactionTimeIstShort(item.transaction.transactionAt)}</span>
               <button type="button" onClick={()=>openPendingCompletion(item)} className="min-h-8 rounded-lg border border-amber-300 bg-amber-50 px-2.5 text-[11px] font-black text-amber-800">Complete</button>
             </div>)}</div>
           </div>
@@ -1948,7 +1983,7 @@ export default function CashCounterWorkspace({
               </div>
               <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-[var(--text-muted)]">
                 {today.closedBy?.fullName?<span>Closed by <strong className="text-[var(--text)]">{today.closedBy.fullName}</strong></span>:null}
-                {today.closedAt?<span>{new Date(today.closedAt).toLocaleTimeString("en-IN",{hour:"numeric",minute:"2-digit"})}</span>:null}
+                {today.closedAt?<span>{formatTransactionTimeIst(today.closedAt)}</span>:null}
               </div>
             </div>
             <div className="grid gap-5 p-4 sm:p-5 md:grid-cols-2">
@@ -2202,8 +2237,8 @@ export default function CashCounterWorkspace({
           return <details key={session.id} className="group">
             <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-3.5 sm:px-5">
               <div className="min-w-0 flex-1">
-                <p className="text-sm font-bold">{session.cashAccount.accountName} · {new Date(session.businessDate).toLocaleDateString("en-IN",{day:"numeric",month:"short",year:"numeric"})}</p>
-                <p className="mt-0.5 truncate text-sm text-[var(--text-muted)]">{session.openedBy?.fullName?"Responsible: "+session.openedBy.fullName+" · ":""}{new Date(session.openedAt).toLocaleTimeString("en-IN",{hour:"numeric",minute:"2-digit"})}{session.closedAt?" → "+new Date(session.closedAt).toLocaleTimeString("en-IN",{hour:"numeric",minute:"2-digit"}):""}</p>
+                <p className="text-sm font-bold">{session.cashAccount.accountName} · {formatTransactionDayIst(session.businessDate)}</p>
+                <p className="mt-0.5 truncate text-sm text-[var(--text-muted)]">{session.openedBy?.fullName?"Responsible: "+session.openedBy.fullName+" · ":""}{formatTransactionTimeIst(session.openedAt)}{session.closedAt?" → "+formatTransactionTimeIst(session.closedAt):""}</p>
               </div>
               <div className="text-right">
                 <p className="money text-sm font-black">{cashMoney(session.actualClosingTotal||0)}</p>
@@ -2223,7 +2258,7 @@ export default function CashCounterWorkspace({
               </div>
               <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-sm text-[var(--text-muted)]">
                 {session.closedBy?.fullName?<span>Closed by <strong className="text-[var(--text)]">{session.closedBy.fullName}</strong></span>:null}
-                {session.closedAt?<span>{new Date(session.closedAt).toLocaleTimeString("en-IN",{hour:"numeric",minute:"2-digit"})}</span>:null}
+                {session.closedAt?<span>{formatTransactionTimeIst(session.closedAt)}</span>:null}
                 {session.closingNotes?<span>Note: {session.closingNotes}</span>:null}
               </div>
             </div>

@@ -1,11 +1,12 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import { formatTransactionTimeIst,formatTransactionDateIst,formatTransactionDayIst,transactionRangeIst,transactionTimestampToInputIst,transactionInputIstToIso }
+import { formatTransactionTimeIst,formatTransactionTimeIstShort,formatTransactionDateIst,formatTransactionDayIst,transactionRangeIst,transactionTimestampToInputIst,transactionInputIstToIso }
   from "../src/lib/transaction-ist.mjs";
 
 test("timestamps display unambiguous 12-hour time, including India date boundary",()=>{
  const stamp="2026-11-25T15:58:00.000Z";
  assert.equal(formatTransactionTimeIst(stamp),"09:28 PM IST");
+ assert.equal(formatTransactionTimeIstShort(stamp),"09:28 PM");
  assert.equal(formatTransactionDateIst(stamp),"25 Nov 2026, 09:28 PM IST");
  assert.equal(formatTransactionDayIst(stamp),"25 Nov 2026");
  assert.equal(formatTransactionTimeIst("2026-11-25T18:30:00.000Z"),"12:00 AM IST");

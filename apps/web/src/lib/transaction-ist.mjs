@@ -16,6 +16,10 @@ export function formatTransactionTimeIst(input){
   const hour=Number(p.hour);
   return String(hour%12||12).padStart(2,"0")+":"+p.minute+" "+(hour<12?"AM":"PM")+" IST";
 }
+// Compact form for narrow Cash Book columns; the page labels the timezone IST.
+export function formatTransactionTimeIstShort(input){
+  return formatTransactionTimeIst(input).replace(/ IST$/, "");
+}
 export function formatTransactionDateIst(input){
   const p=parts(input);
   if(!p)return "—";
