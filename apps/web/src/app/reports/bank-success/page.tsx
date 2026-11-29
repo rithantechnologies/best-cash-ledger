@@ -1,5 +1,5 @@
 "use client";
-import {FormEvent,useEffect,useMemo,useState} from "react";
+import {useEffect,useMemo,useState} from "react";
 import Link from "next/link";
 import {AppShell} from "@/components/app-shell";
 import {EmptyState,PageFrame,PageLoader,Surface} from "@/components/ui";
@@ -21,34 +21,45 @@ const csvCell=(value:string|number)=>{
 
 export default function BankSuccessReportPage(){
  const [from,setFrom]=useState(""),[to,setTo]=useState("");
- const [mobile,setMobile]=useState(""),[selectedMobile,setSelectedMobile]=useState("");
+ const [mobile,setMobile]=useState("");
  const [search,setSearch]=useState(""),[provider,setProvider]=useState("");
  const [report,setReport]=useState<Report|null>(null),[loading,setLoading]=useState(true),[error,setError]=useState("");
+ const [loadedQuery,setLoadedQuery]=useState("");
+ const queryKey=from+"|"+to+"|"+mobile;
+ const validMobile=mobile.length===0||/^[6-9]\d{9}$/.test(mobile);
  useEffect(()=>{
   const number=new URLSearchParams(window.location.search).get("mobile")?.trim()||"";
-  if(/^[6-9]\d{9}$/.test(number)){setMobile(number);setSelectedMobile(number);}
+  if(/^[6-9]\d{9}$/.test(number))setMobile(number);
  },[]);
+ // Search automatically once the mobile number is complete. Never show
+ // unfiltered all-customer data while a number is only partially entered.
  useEffect(()=>{
+  const number=mobile.trim();
+  const key=from+"|"+to+"|"+mobile;
+  if(from&&to&&from>to){
+   setError("From date must not be later than To date.");setLoading(false);setReport(null);return;
+  }
+  if(number&&!/^[6-9]\d{9}$/.test(number)){
+   setError("");setReport(null);setLoadedQuery("");setLoading(false);return;
+  }
   let active=true;
-  if(from&&to&&from>to){setError("From date must not be later than To date.");setLoading(false);setReport(null);return;}
+  const controller=new AbortController();
   const q=new URLSearchParams();
-  if(from)q.set("from",from);if(to)q.set("to",to);if(selectedMobile)q.set("mobile",selectedMobile);
-  setLoading(true);setError("");
-  apiFetch<Report>("/reports/bank-success"+(q.size?"?"+q.toString():""))
-   .then(data=>{if(active)setReport(data);})
-   .catch(err=>{if(active){setReport(null);setError(err instanceof Error?err.message:"Could not load bank history");}})
-   .finally(()=>{if(active)setLoading(false);});
-  return()=>{active=false;};
- },[from,to,selectedMobile]);
+  if(from)q.set("from",from);if(to)q.set("to",to);if(number)q.set("mobile",number);
+  setReport(null);setLoading(true);setError("");
+  const timer=window.setTimeout(()=>{
+   apiFetch<Report>("/reports/bank-success"+(q.size?"?"+q.toString():""),{signal:controller.signal})
+    .then(data=>{if(active)setReport(data);})
+    .catch(err=>{if(active){setReport(null);setError(err instanceof Error?err.message:"Could not load bank history");}})
+    .finally(()=>{if(active){setLoadedQuery(key);setLoading(false);}});
+  },number?300:0);
+  return()=>{active=false;controller.abort();window.clearTimeout(timer);};
+ },[from,to,mobile]);
  const providers=useMemo(()=>[...new Set((report?.groups||[]).map(row=>row.provider))].sort(),[report]);
  const rows=useMemo(()=>(report?.groups||[]).filter(row=>
   (!provider||row.provider===provider)&&
   (!search.trim()||[row.customer,row.mobile,row.beneficiary,row.bank,row.lastFour,row.ifsc,row.provider,row.sourceAccount]
    .some(x=>x.toLowerCase().includes(search.trim().toLowerCase())))),[report,provider,search]);
- const findMobile=(event:FormEvent)=>{event.preventDefault();const value=mobile.replace(/\s/g,"");
-  if(value&&!/^[6-9]\d{9}$/.test(value)){setError("Enter a complete 10-digit Indian mobile number.");return;}
-  setError("");setSelectedMobile(value);
- };
  function exportCsv(){
   if(!report)return;
   const headings=["Customer","Mobile","Bank","Beneficiary","Account last 4","IFSC","Provider","Actual wallet/source",
@@ -73,13 +84,13 @@ export default function BankSuccessReportPage(){
    </div>
   </div>
   <Surface className="mb-4 p-4 print:hidden">
-   <form onSubmit={findMobile} className="mb-3 flex flex-wrap items-end gap-2">
-    <label className="min-w-[180px] flex-1 text-xs font-bold">Customer mobile
+   <div className="mb-3 flex flex-wrap items-end gap-2">
+    <label className="min-w-[180px] flex-1 text-xs font-bold">Customer mobile · automatic lookup
      <input type="tel" inputMode="numeric" maxLength={10} className="app-control mt-1 w-full" placeholder="10-digit mobile" value={mobile}
       onChange={e=>setMobile(e.target.value.replace(/\D/g,"").slice(0,10))}/></label>
-    <button className="app-primary-button min-h-10 px-4 text-xs font-bold" type="submit">Find history</button>
-    <button type="button" onClick={()=>{setMobile("");setSelectedMobile("");setSearch("");setProvider("");}} className="min-h-10 rounded-lg border border-[var(--border)] px-3 text-xs font-bold">All customers</button>
-   </form>
+    <button type="button" onClick={()=>{setMobile("");setSearch("");setProvider("");}} className="min-h-10 rounded-lg border border-[var(--border)] px-3 text-xs font-bold">All customers</button>
+    <span role="status" className="w-full text-xs font-semibold text-[var(--text-muted)]">{mobile.length===0?"Enter a mobile number to narrow the report.":mobile.length<10?"Enter all 10 digits to automatically load this customer's previous bank transfers.":!/^[6-9]\d{9}$/.test(mobile)?"Enter a valid 10-digit Indian mobile number.":loading?"Checking bank history…":"Bank history updated automatically."}</span>
+   </div>
    <div className="mb-3 flex flex-wrap gap-2">
     <button type="button" onClick={()=>{setFrom("");setTo("");}} className="rounded-lg border border-[var(--border)] px-3 py-2 text-xs font-bold">All history</button>
     <button type="button" onClick={()=>{setFrom(istDay(6));setTo(istDay());}} className="rounded-lg border border-[var(--border)] px-3 py-2 text-xs font-bold">Last 7 days</button>
@@ -94,7 +105,8 @@ export default function BankSuccessReportPage(){
    </div>
   </Surface>
   {error?<p role="alert" className="mb-3 rounded-lg bg-rose-50 p-3 text-sm font-bold text-rose-700">{error}</p>:null}
-  {loading?<PageLoader label="Loading bank transfer history…"/>:report?<>
+  {!validMobile?<p className="rounded-xl border border-[var(--border)] p-4 text-xs text-[var(--text-muted)]">Enter the full 10-digit mobile number to see the matching bank history automatically.</p>:
+   loading||loadedQuery!==queryKey?<PageLoader label="Loading bank transfer history…"/>:report?<>
    <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
     <Surface className="p-3"><p className="text-xs text-[var(--text-muted)]">Recorded completed</p><p className="mt-1 text-xl font-black">{report.totalCompleted}</p></Surface>
     <Surface className="p-3"><p className="text-xs text-[var(--text-muted)]">Distinct bank accounts</p><p className="mt-1 text-xl font-black">{report.distinctBanks}</p></Surface>
