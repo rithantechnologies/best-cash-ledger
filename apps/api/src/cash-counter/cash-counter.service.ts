@@ -143,6 +143,12 @@ export class CashCounterService {
     if (responsibleUserId !== userId && actorRole === RoleName.STAFF) {
       throw new ForbiddenException('Staff can only open a cash session for themselves');
     }
+    // Source drawers represent custody transfers. Staff can count/open their
+    // own drawer but only owner/admin may issue opening funds from any drawer,
+    // including the special Main Cash Reserve.
+    if (actorRole === RoleName.STAFF && dto.sourceCashAccountId) {
+      throw new ForbiddenException('Opening source cash transfers are owner-only');
+    }
     const responsibleUser = await this.prisma.user.findUnique({
       where: { id: responsibleUserId },
       select: { id: true, fullName: true, isActive: true },
@@ -169,16 +175,25 @@ export class CashCounterService {
         throw new ForbiddenException('Main Cash Reserve is owner-only');
       }
 
+      const source =
+        dto.sourceCashAccountId && openingTotal > 0
+          ? await this.validation.cashAccount(tx, dto.sourceCashAccountId, 'Opening cash source')
+          : null;
+      // Lock in a deterministic order, then recheck *inside* the transaction.
+      // Serializing on the cash account row prevents concurrent requests that
+      // both passed the earlier read from opening duplicate sessions.
+      for (const accountId of [destination.id, ...(source ? [source.id] : [])].sort()) {
+        await this.validation.lockAccount(tx, accountId);
+      }
+      const existingAfterLock = await tx.cashSession.findFirst({
+        where: { cashAccountId: dto.cashAccountId, status: 'OPEN' },
+      });
+      if (existingAfterLock) {
+        throw new BadRequestException('Cash session is already open');
+      }
+
       let fundingTransactionId: string | null = null;
-      if (dto.sourceCashAccountId && openingTotal > 0) {
-        const source = await this.validation.cashAccount(
-          tx,
-          dto.sourceCashAccountId,
-          'Opening cash source',
-        );
-        for (const accountId of [source.id, destination.id].sort()) {
-          await this.validation.lockAccount(tx, accountId);
-        }
+      if (source) {
         await this.validation.requireOpenCashDesk(
           tx,
           source.id,

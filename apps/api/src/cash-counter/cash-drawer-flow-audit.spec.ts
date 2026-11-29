@@ -39,10 +39,17 @@ function fixture() {
     ledgerAccount:{findUnique:vi.fn(async ({where}:any)=>where.ledgerCode==='SYS-CASH-OVER-SHORT'?{id:'cash-over-short',ledgerCode:where.ledgerCode}:null)},
     auditLog:{create:vi.fn(async ({data}:any)=>{audit.push(data);return data})},
   };
+  // Mimic Postgres row-lock serialization. A second request reads the session
+  // after the first transaction commits, even if both preflight reads raced.
+  let transactionQueue=Promise.resolve();
   const prisma:any={
     cashSession:{findFirst:tx.cashSession.findFirst},
     user:{findUnique:tx.user.findUnique},
-    $transaction:vi.fn(async (f:any)=>f(tx)),
+    $transaction:vi.fn((f:any)=>{
+      const result=transactionQueue.then(()=>f(tx));
+      transactionQueue=result.then(()=>undefined,()=>undefined);
+      return result;
+    }),
   };
   const validation:any={
     cashAccount:vi.fn(async (_db:any,id:string)=>accounts[id]),
@@ -194,22 +201,25 @@ describe('Cash drawer custody workflow — in-memory simulation',()=>{
     expect(x.sessions).toHaveLength(0);
   });
 
-  it.fails('KNOWN GAP: staff must not be allowed to issue owner reserve cash to themselves',async()=>{
+  it('blocks staff from issuing owner reserve cash to themselves',async()=>{
     const x=fixture();
     await expect(x.service.open({
       cashAccountId:staff.id,sourceCashAccountId:reserve.id,denominations:notes(50000)
     },'staff-1',RoleName.STAFF)).rejects.toThrow(/owner-only|Forbidden/);
   });
 
-  it.fails('KNOWN GAP: two simultaneous opening requests must not produce two open drawer sessions',async()=>{
+  it('prevents concurrent opening requests from creating two open drawer sessions',async()=>{
     const x=fixture();
-    // Emulates simultaneous requests both passing the preflight before either creates.
+    // Both outer preflight reads pass, but the transaction-level locked read
+    // must see the just-created session from the first request.
     x.prisma.cashSession.findFirst=vi.fn(async()=>null);
-    await Promise.all([
+    const results=await Promise.allSettled([
       x.service.open({cashAccountId:staff.id,denominations:notes(50000)},'staff-1',RoleName.STAFF),
       x.service.open({cashAccountId:staff.id,denominations:notes(50000)},'staff-1',RoleName.STAFF),
     ]);
+    expect(results.map(x=>x.status).sort()).toEqual(['fulfilled','rejected']);
     expect(x.sessions).toHaveLength(1);
+    expect(x.validation.lockAccount).toHaveBeenCalledTimes(2);
   });
 
   it.todo('Owner-only audited edits of opening count and denomination details with balanced ledger corrections');
