@@ -55,6 +55,10 @@ type CashInTransferTypeConfig={id:string;name:string;transferMode:"UPI"|"BANK";d
 type QuickSavedDestination={key:string;mode:"BANK"|"UPI";source:"SAVED"|"RECENT";title:string;subtitle:string;accountHolder?:string;accountNumber?:string;ifsc?:string;upi?:string;isLastUsed?:boolean};
 type QuickAepsAccount={id:string;bankName:string;holderName:string;prNumberLastFour?:string|null;aadhaarLastFour?:string|null};
 type QuickServiceReference={id?:string;key?:string;serviceName:string;referenceNumber:string;nickname?:string|null;ownerName?:string|null;providerName?:string|null};
+type BankSuccessRow={customerId:string|null;customer:string;mobile:string;beneficiary:string;bank:string;
+ lastFour:string;ifsc:string;sourceAccountId:string;sourceAccount:string;provider:string;
+ completed:number;lastSuccess:string;latestTransactionNumber:string;latestTransactionId:string};
+type BankSuccessHistory={groups:BankSuccessRow[];totalCompleted:number;skippedIncomplete:number;note:string};
 type QuickCustomerProfile={cards?:{id:string;bankName:string;lastFourDigits:string;nickname:string|null}[];customer:{id:string;fullName:string;mobile:string|null;ebNumber?:string|null};savedDestinations:QuickSavedDestination[];recentDestinations:QuickSavedDestination[];aepsAccounts:QuickAepsAccount[];serviceProfiles?:(QuickServiceReference&{id:string})[];recentServiceReferences?:QuickServiceReference[]};
 type CustomerSuggestion={id:string;customerCode:string;fullName:string;mobile:string|null;ebNumber?:string|null;ebNumbers?:{id:string;number:string;label:string|null;ownerName?:string|null}[]};
 type BankBeneficiary={accountHolder:string;accountNumber:string;ifsc:string};
@@ -349,6 +353,9 @@ export default function CashCounterWorkspace({
   const [quickEbConnections,setQuickEbConnections]=useState<{id:string;number:string;label:string|null;ownerName?:string|null}[]>([]);
   const quickSelectedCustomerRef=useRef("");
   const [quickCustomerSearchLoading,setQuickCustomerSearchLoading]=useState(false);
+  const [quickBankHistory,setQuickBankHistory]=useState<BankSuccessHistory|null>(null);
+  const [quickBankHistoryLoading,setQuickBankHistoryLoading]=useState(false);
+  const [quickBankHistoryError,setQuickBankHistoryError]=useState("");
   // Register a reusable customer without leaving an unsaved Cash In draft.
   // The optional mobile is not replaced with a fabricated placeholder.
   const [quickRegisterOpen,setQuickRegisterOpen]=useState(false);
@@ -602,6 +609,28 @@ export default function CashCounterWorkspace({
     },180);
     return()=>{cancelled=true;window.clearTimeout(timer);};
   },[quickDirection,quickPurpose,quickCashOutType,quickIsEbBill,quickCustomerLookup,quickCustomerId]);
+  // Mobile/selected-customer lookup is read-only: the actual previous wallet
+  // source is displayed, never automatically selected or charged.
+  useEffect(()=>{
+    if(quickDirection!=="IN"||quickPurpose!=="TRANSFER"||quickBeneficiaryMode!=="BANK"){
+      setQuickBankHistory(null);setQuickBankHistoryError("");setQuickBankHistoryLoading(false);return;
+    }
+    const enteredMobile=/^[6-9]\\d{9}$/.test(quickMobile.trim())?quickMobile.trim():
+      /^[6-9]\\d{9}$/.test(quickCustomerLookup.trim())?quickCustomerLookup.trim():"";
+    const query=quickCustomerId?"customerId="+encodeURIComponent(quickCustomerId):
+      enteredMobile?"mobile="+encodeURIComponent(enteredMobile):"";
+    if(!query){setQuickBankHistory(null);setQuickBankHistoryError("");setQuickBankHistoryLoading(false);return;}
+    let active=true;
+    const controller=new AbortController();
+    setQuickBankHistory(null);setQuickBankHistoryLoading(true);setQuickBankHistoryError("");
+    const timer=window.setTimeout(()=>{
+      apiFetch<BankSuccessHistory>("/reports/bank-success?"+query,{signal:controller.signal})
+        .then(rows=>{if(active)setQuickBankHistory(rows);})
+        .catch(error=>{if(active)setQuickBankHistoryError(error instanceof Error?error.message:"Bank history unavailable");})
+        .finally(()=>{if(active)setQuickBankHistoryLoading(false);});
+    },220);
+    return()=>{active=false;controller.abort();window.clearTimeout(timer);};
+  },[quickDirection,quickPurpose,quickBeneficiaryMode,quickCustomerId,quickMobile,quickCustomerLookup]);
   useEffect(()=>{
     if(!today||today.status==="CLOSED"||typeof window==="undefined")return;
     const deepLink=new URLSearchParams(window.location.search);
@@ -1506,6 +1535,18 @@ export default function CashCounterWorkspace({
             {quickIsEbBill&&!quickCustomerId?<div className="relative mt-2"><label className="block text-[10px] font-black text-[var(--text-muted)]">Find existing customer · name, mobile or EB number</label><input type="search" data-no-suggestions="true" autoComplete="off" value={quickCustomerLookup} onChange={(event)=>{clearQuickCustomer();setQuickCustomerLookup(event.target.value);}} placeholder="Search customer or EB number" className="mt-1 min-h-11 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 text-[14px] font-bold outline-none"/>
               {!quickCustomerId&&quickCustomerLookup.trim().length>=2?<div className="absolute inset-x-0 top-[calc(100%+.35rem)] z-30 max-h-52 overflow-y-auto rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1 shadow-xl">{quickCustomerSearchLoading?<p className="px-3 py-2 text-xs text-[var(--text-muted)]">Searching…</p>:quickCustomerSuggestions.length?quickCustomerSuggestions.map((customer)=><button key={customer.id} type="button" onClick={()=>selectQuickCustomer(customer)} className="block w-full rounded-lg px-3 py-2 text-left hover:bg-[var(--surface-soft)]"><strong className="block text-sm">{customer.fullName}</strong><span className="block text-[11px] text-[var(--text-muted)]">{customer.mobile||"No mobile"}{customer.ebNumbers?.length?" · "+customer.ebNumbers.map(item=>(item.ownerName||item.label||"EB")+" "+item.number).join(" · "):customer.ebNumber?" · EB "+customer.ebNumber:" · No saved EB number"}</span></button>):<p className="px-3 py-2 text-xs text-[var(--text-muted)]">No saved customer found. Enter the EB number below.</p>}</div>:null}
               </div>:null}
+            {!quickIsEbBill&&quickBeneficiaryMode==="BANK"&&(quickBankHistoryLoading||quickBankHistory||quickBankHistoryError)?<div className="mt-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2"><strong className="text-xs">Bank Success · previously completed</strong>
+                <Link href="/reports/bank-success" className="text-[11px] font-bold text-[var(--accent)]">Full bank report →</Link></div>
+              {quickBankHistoryLoading?<p className="mt-2 text-xs text-[var(--text-muted)]">Checking this mobile/customer's bank transfer history…</p>:
+                quickBankHistoryError?<p role="alert" className="mt-2 text-xs text-rose-700">Could not verify previous bank history: {quickBankHistoryError}</p>:
+                quickBankHistory?.groups.length?<div className="mt-2 space-y-1.5">{quickBankHistory.groups.slice(0,6).map((row,index)=>
+                  <div key={row.sourceAccountId+row.lastFour+index} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[var(--surface-soft)] px-3 py-2 text-[11px]">
+                    <span><strong>{row.beneficiary}</strong> · {row.bank||"Bank"} ••••{row.lastFour}<span className="block text-[var(--text-muted)]">Last completed · {new Date(row.lastSuccess).toLocaleDateString("en-IN",{timeZone:"Asia/Kolkata"})}</span></span>
+                    <span className="font-black text-[var(--accent)]">{row.sourceAccount} · {row.completed} completed</span>
+                  </div>)}</div>:<p className="mt-2 text-xs text-[var(--text-muted)]">No traceable completed bank transfer through a recorded source for this customer/mobile.</p>}
+              <p className="mt-2 text-[10px] leading-4 text-amber-800">Past completion is not proof that the beneficiary is still registered with the provider. Confirm on its platform before paying out. No money moves from this lookup.</p>
+            </div>:null}
             {!quickIsEbBill&&quickCustomerId&&quickProfile&&[...(quickProfile.savedDestinations||[]),...(quickProfile.recentDestinations||[])].some(item=>item.mode===quickBeneficiaryMode)?<div className="mt-2"><p className="text-[10px] font-black uppercase text-[var(--text-muted)]">Saved / recent {quickBeneficiaryMode==="BANK"?"bank":"UPI"} destinations · choose recipient</p><div className="mt-1.5 flex flex-wrap gap-1.5">{[...(quickProfile.savedDestinations||[]),...(quickProfile.recentDestinations||[])].filter(item=>item.mode===quickBeneficiaryMode).map(item=><button type="button" key={item.key} onClick={()=>applyQuickDestination(item)} className={"rounded-lg border px-3 py-2 text-left text-xs font-bold "+(quickDestinationKey===item.key?"border-emerald-400 bg-emerald-50 text-emerald-800":"border-[var(--border)] bg-[var(--surface)]")}>{item.title} · {item.subtitle}{item.isLastUsed?" · Last used":""}</button>)}</div></div>:null}
             {quickIsEbBill&&quickCustomerId&&quickEbConnections.length>1&&!quickBeneficiaryUpi?<p className="mt-2 text-xs font-semibold text-amber-700">Multiple saved EB connections. Choose the correct consumer below.</p>:null}
             {quickIsEbBill&&quickCustomerId&&quickEbConnections.length?<div className="mt-2 flex flex-wrap gap-2">{quickEbConnections.map(item=><button key={item.id} type="button" onClick={()=>setQuickBeneficiaryUpi(item.number)} className={"max-w-full rounded-lg border px-3 py-2 text-left text-xs font-bold "+(quickBeneficiaryUpi===item.number?"border-indigo-400 bg-indigo-50 text-indigo-800":"border-[var(--border)] bg-[var(--surface)] text-[var(--text)]")}>{item.ownerName||item.label||"EB account"} · {item.number}</button>)}</div>:null}

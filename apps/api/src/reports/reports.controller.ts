@@ -7,11 +7,12 @@ import { Roles } from '../auth/roles.decorator.js';
 import { RolesGuard } from '../auth/roles.guard.js';
 import { ReportsService } from './reports.service.js';
 import { CardSwipeReportService } from './card-swipe-report.service.js';
+import { BankSuccessReportService } from './bank-success-report.service.js';
 
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Controller('reports')
 export class ReportsController {
-  constructor(private readonly reports: ReportsService, private readonly excelExport: ExcelExportService, private readonly cardSwipeReport: CardSwipeReportService) {}
+  constructor(private readonly reports: ReportsService, private readonly excelExport: ExcelExportService, private readonly cardSwipeReport: CardSwipeReportService, private readonly bankSuccess: BankSuccessReportService) {}
 
   @Get('export/excel')
   @Roles(RoleName.OWNER, RoleName.ADMIN)
@@ -22,6 +23,14 @@ export class ReportsController {
   @Get('card-success')
   cardSuccess(@Query('from') from?: string, @Query('to') to?: string) {
     return this.cardSwipeReport.successHistory(from, to);
+  }
+
+  @Get('bank-success')
+  bankSuccessHistory(
+    @Query('from') from?: string, @Query('to') to?: string,
+    @Query('customerId') customerId?: string, @Query('mobile') mobile?: string,
+  ) {
+    return this.bankSuccess.history(from,to,customerId,mobile);
   }
 
   @Get('card-swipes')

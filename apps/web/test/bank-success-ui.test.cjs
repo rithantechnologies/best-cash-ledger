@@ -1,0 +1,33 @@
+const {test}=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path");
+const root=path.join(__dirname,"../src");
+const read=relative=>fs.readFileSync(path.join(root,relative),"utf8");
+const page=read("app/reports/bank-success/page.tsx");
+const reports=read("app/reports/page.tsx");
+const cash=read("components/cash-counter-workspace.tsx");
+
+test("bank success history has a report page, mobile filter, provider and export",()=>{
+ assert.match(page,/Bank Success Report/);
+ assert.match(page,/\/reports\/bank-success/);
+ assert.match(page,/10-digit Indian mobile number/);
+ assert.match(page,/Previously used provider/);
+ assert.match(page,/row\.lastFour/);
+ assert.match(page,/Export CSV/);
+ assert.match(page,/formatTransactionDateIst\(row\.lastSuccess\)/);
+ assert.match(page,/report\.note/);
+ assert.match(reports,/href="\/reports\/bank-success"/);
+});
+test("Daily Cash shows previous completed bank sources after customer or mobile lookup",()=>{
+ assert.match(cash,/quickBankHistory/);
+ assert.match(cash,/quickBankHistoryLoading/);
+ assert.match(cash,/quickBeneficiaryMode!=="BANK"/);
+ assert.match(cash,/quickCustomerId\?"customerId="/);
+ assert.match(cash,/enteredMobile\?"mobile="/);
+ assert.match(cash,/\/reports\/bank-success\?"/);
+ assert.match(cash,/Past completion is not proof that the beneficiary is still registered/);
+ assert.match(cash,/No money moves from this lookup/);
+ assert.match(cash,/controller\.abort\(\)/);
+});
+test("Bank Success report never makes financial writes",()=>{
+ assert.doesNotMatch(page,/method:\s*"(?:POST|PATCH|PUT|DELETE)"/);
+ assert.doesNotMatch(page,/\/transactions\/quick-cash/);
+});

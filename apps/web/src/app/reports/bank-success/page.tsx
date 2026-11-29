@@ -1,0 +1,123 @@
+"use client";
+import {FormEvent,useEffect,useMemo,useState} from "react";
+import Link from "next/link";
+import {AppShell} from "@/components/app-shell";
+import {EmptyState,PageFrame,PageLoader,Surface} from "@/components/ui";
+import {apiFetch} from "@/lib/api";
+import {formatTransactionDateIst} from "@/lib/transaction-ist.mjs";
+
+type Row={
+ customerId:string|null;customer:string;mobile:string;beneficiary:string;bank:string;lastFour:string;ifsc:string;
+ sourceAccountId:string;sourceAccount:string;provider:string;completed:number;
+ lastSuccess:string;latestTransactionId:string;latestTransactionNumber:string;
+};
+type Report={totalCompleted:number;distinctBanks:number;groups:Row[];skippedIncomplete:number;note:string};
+const istDay=(daysAgo=0)=>new Date(Date.now()+330*60_000-daysAgo*86400_000).toISOString().slice(0,10);
+const csvCell=(value:string|number)=>{
+ const raw=String(value??"");
+ const safe=/^[\s\u0000-\u001f]*[=+@-]/.test(raw)?"'"+raw:raw;
+ return '"'+safe.replaceAll('"','""')+'"';
+};
+
+export default function BankSuccessReportPage(){
+ const [from,setFrom]=useState(""),[to,setTo]=useState("");
+ const [mobile,setMobile]=useState(""),[selectedMobile,setSelectedMobile]=useState("");
+ const [search,setSearch]=useState(""),[provider,setProvider]=useState("");
+ const [report,setReport]=useState<Report|null>(null),[loading,setLoading]=useState(true),[error,setError]=useState("");
+ useEffect(()=>{
+  const number=new URLSearchParams(window.location.search).get("mobile")?.trim()||"";
+  if(/^[6-9]\d{9}$/.test(number)){setMobile(number);setSelectedMobile(number);}
+ },[]);
+ useEffect(()=>{
+  let active=true;
+  if(from&&to&&from>to){setError("From date must not be later than To date.");setLoading(false);setReport(null);return;}
+  const q=new URLSearchParams();
+  if(from)q.set("from",from);if(to)q.set("to",to);if(selectedMobile)q.set("mobile",selectedMobile);
+  setLoading(true);setError("");
+  apiFetch<Report>("/reports/bank-success"+(q.size?"?"+q.toString():""))
+   .then(data=>{if(active)setReport(data);})
+   .catch(err=>{if(active){setReport(null);setError(err instanceof Error?err.message:"Could not load bank history");}})
+   .finally(()=>{if(active)setLoading(false);});
+  return()=>{active=false;};
+ },[from,to,selectedMobile]);
+ const providers=useMemo(()=>[...new Set((report?.groups||[]).map(row=>row.provider))].sort(),[report]);
+ const rows=useMemo(()=>(report?.groups||[]).filter(row=>
+  (!provider||row.provider===provider)&&
+  (!search.trim()||[row.customer,row.mobile,row.beneficiary,row.bank,row.lastFour,row.ifsc,row.provider,row.sourceAccount]
+   .some(x=>x.toLowerCase().includes(search.trim().toLowerCase())))),[report,provider,search]);
+ const findMobile=(event:FormEvent)=>{event.preventDefault();const value=mobile.replace(/\s/g,"");
+  if(value&&!/^[6-9]\d{9}$/.test(value)){setError("Enter a complete 10-digit Indian mobile number.");return;}
+  setError("");setSelectedMobile(value);
+ };
+ function exportCsv(){
+  if(!report)return;
+  const headings=["Customer","Mobile","Bank","Beneficiary","Account last 4","IFSC","Provider","Actual wallet/source",
+   "Recorded completed transfers","Last completed IST","Latest transaction"];
+  const records=rows.map(row=>[row.customer,row.mobile,row.bank,row.beneficiary,row.lastFour,row.ifsc,
+   row.provider,row.sourceAccount,row.completed,formatTransactionDateIst(row.lastSuccess),row.latestTransactionNumber]);
+  const csv="\uFEFF"+[headings,...records].map(line=>line.map(csvCell).join(",")).join("\r\n");
+  const url=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}));
+  const link=document.createElement("a");
+  link.href=url;link.download="bank-success-report.csv";document.body.appendChild(link);link.click();link.remove();
+  window.setTimeout(()=>URL.revokeObjectURL(url),1000);
+ }
+ return <AppShell><PageFrame>
+  <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+   <div><p className="text-xs text-[var(--text-muted)]"><Link href="/reports" className="text-[var(--accent)]">Reports</Link> / Bank Success</p>
+    <h1 className="mt-1 text-2xl font-black">Bank Success Report</h1>
+    <p className="mt-1 text-xs leading-5 text-[var(--text-muted)]">Previously completed bank transfers grouped by the actual provider or wallet used.</p>
+   </div>
+   <div className="flex gap-2 print:hidden">
+    <button type="button" disabled={loading||!report} onClick={()=>window.print()} className="rounded-lg border border-[var(--border)] px-4 py-2 text-xs font-bold">Print</button>
+    <button type="button" disabled={loading||!report} onClick={exportCsv} className="app-primary-button px-4 py-2 text-xs font-bold">Export CSV</button>
+   </div>
+  </div>
+  <Surface className="mb-4 p-4 print:hidden">
+   <form onSubmit={findMobile} className="mb-3 flex flex-wrap items-end gap-2">
+    <label className="min-w-[180px] flex-1 text-xs font-bold">Customer mobile
+     <input type="tel" inputMode="numeric" maxLength={10} className="app-control mt-1 w-full" placeholder="10-digit mobile" value={mobile}
+      onChange={e=>setMobile(e.target.value.replace(/\D/g,"").slice(0,10))}/></label>
+    <button className="app-primary-button min-h-10 px-4 text-xs font-bold" type="submit">Find history</button>
+    <button type="button" onClick={()=>{setMobile("");setSelectedMobile("");setSearch("");setProvider("");}} className="min-h-10 rounded-lg border border-[var(--border)] px-3 text-xs font-bold">All customers</button>
+   </form>
+   <div className="mb-3 flex flex-wrap gap-2">
+    <button type="button" onClick={()=>{setFrom("");setTo("");}} className="rounded-lg border border-[var(--border)] px-3 py-2 text-xs font-bold">All history</button>
+    <button type="button" onClick={()=>{setFrom(istDay(6));setTo(istDay());}} className="rounded-lg border border-[var(--border)] px-3 py-2 text-xs font-bold">Last 7 days</button>
+    <button type="button" onClick={()=>{setFrom(istDay(29));setTo(istDay());}} className="rounded-lg border border-[var(--border)] px-3 py-2 text-xs font-bold">Last 30 days</button>
+   </div>
+   <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+    <label className="text-xs font-bold">Completed from (IST)<input className="app-control mt-1 w-full" type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label>
+    <label className="text-xs font-bold">Completed to (IST)<input className="app-control mt-1 w-full" type="date" value={to} onChange={e=>setTo(e.target.value)}/></label>
+    <label className="text-xs font-bold">Name, bank, last 4, IFSC<input className="app-control mt-1 w-full" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search matches"/></label>
+    <label className="text-xs font-bold">Previously used provider<select className="app-control mt-1 w-full" value={provider} onChange={e=>setProvider(e.target.value)}>
+     <option value="">All providers</option>{providers.map(name=><option key={name}>{name}</option>)}</select></label>
+   </div>
+  </Surface>
+  {error?<p role="alert" className="mb-3 rounded-lg bg-rose-50 p-3 text-sm font-bold text-rose-700">{error}</p>:null}
+  {loading?<PageLoader label="Loading bank transfer history…"/>:report?<>
+   <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
+    <Surface className="p-3"><p className="text-xs text-[var(--text-muted)]">Recorded completed</p><p className="mt-1 text-xl font-black">{report.totalCompleted}</p></Surface>
+    <Surface className="p-3"><p className="text-xs text-[var(--text-muted)]">Distinct bank accounts</p><p className="mt-1 text-xl font-black">{report.distinctBanks}</p></Surface>
+    <Surface className="p-3"><p className="text-xs text-[var(--text-muted)]">Bank/provider matches</p><p className="mt-1 text-xl font-black">{rows.length}</p></Surface>
+   </div>
+   <p className="mb-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs leading-5 text-amber-900">{report.note}
+    {report.skippedIncomplete>0?" "+report.skippedIncomplete+" historical source or destination details were insufficient for a reliable match.":""}
+   </p>
+   <Surface className="overflow-hidden">
+    <h2 className="border-b border-[var(--border)] px-4 py-3 text-sm font-black">Bank beneficiary × previously used provider</h2>
+    {rows.length?<div className="overflow-x-auto"><table className="w-full min-w-[870px] text-left text-xs">
+     <thead className="bg-[var(--surface-soft)] uppercase text-[10px] text-[var(--text-muted)]"><tr>
+      {["Customer / mobile","Beneficiary bank","Account","Provider / wallet","Completed","Last completed (IST)","Source transaction"].map(v=><th key={v} className="px-3 py-3">{v}</th>)}
+     </tr></thead><tbody>{rows.map((row,i)=><tr key={i} className="border-t border-[var(--border)]">
+      <td className="px-3 py-3"><strong>{row.customer||"Walk-in customer"}</strong><p>{row.mobile||"No linked mobile"}</p></td>
+      <td className="px-3 py-3"><strong>{row.beneficiary}</strong><p>{row.bank||"Bank not recorded"}</p></td>
+      <td className="whitespace-nowrap px-3 py-3 font-mono font-bold">•••• {row.lastFour}<p className="font-sans font-normal">{row.ifsc||"IFSC not recorded"}</p></td>
+      <td className="px-3 py-3 font-bold">{row.provider}<p className="font-normal text-[var(--text-muted)]">{row.sourceAccount}</p></td>
+      <td className="px-3 py-3 font-black">{row.completed}</td>
+      <td className="whitespace-nowrap px-3 py-3">{formatTransactionDateIst(row.lastSuccess)}</td>
+      <td className="px-3 py-3"><Link href={"/transactions/"+encodeURIComponent(row.latestTransactionId)} className="font-bold text-[var(--accent)]">{row.latestTransactionNumber}</Link></td>
+     </tr>)}</tbody></table></div>:<div className="p-4"><EmptyState title="No matching completed bank transfers"/></div>}
+   </Surface>
+  </>:null}
+ </PageFrame></AppShell>;
+}
