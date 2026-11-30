@@ -1,9 +1,11 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
-import { TransactionStatus } from '@prisma/client';
+import { PaymentStatus, TransactionStatus, TransactionType } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service.js';
 
 type BankDetails = { holder: string; account: string; ifsc: string; bank: string };
+type BankFlow = 'CASH_IN' | 'CARD_TO_BANK';
 type ReportRow = {
+  flow: BankFlow;
   customerId: string | null; customer: string; mobile: string;
   beneficiary: string; bank: string; lastFour: string; ifsc: string;
   sourceAccountId: string; sourceAccount: string; provider: string;
@@ -90,18 +92,77 @@ export class BankSuccessReportService {
     });
     if (detailed.length > 10000) throw new BadRequestException('Too many transfers. Select a shorter date range.');
 
+    // Card Swipe bank payouts are posted through two independent flows:
+    // payable payments and customer-ledger Pay Out allocations.
+    // Both are *actual* completed money movements, not merely card swipes.
+    const cardPayments = await this.prisma.payablePayment.findMany({
+      where: {
+        status: PaymentStatus.COMPLETED, destinationType: 'CUSTOMER_BANK',
+        ...(after || before ? { paymentDate: { ...(after ? {gte:after} : {}), ...(before ? {lte:before} : {}) } } : {}),
+        payable: { sourceTransaction: { transactionType: TransactionType.CARD_SWIPE } },
+        transaction: {
+          status: TransactionStatus.COMPLETED,
+          ...(customerId ? { customerId } : {}),
+          ...(mobileDigits ? { customer: { mobile: mobileDigits } } : {}),
+        },
+      },
+      select: {
+        destinationDetails: true, paymentDate: true,
+        sourceAccount: { select: { id:true,accountName:true,provider:{select:{name:true}} } },
+        transaction: { select: { id:true,transactionNumber:true,transactionAt:true,customerId:true,customer:{select:{fullName:true,mobile:true}} } },
+      },
+      orderBy:[{ paymentDate:'desc' },{ id:'desc' }], take:10001,
+    });
+    if(cardPayments.length>10000)throw new BadRequestException('Too many card payouts. Select a shorter date range.');
+
+    const manualPayouts = await this.prisma.customerLedgerEntryDetail.findMany({
+      where: {
+        direction: 'PAY_OUT',
+        allocations: { some: { payable: { sourceTransaction: { transactionType: TransactionType.CARD_SWIPE } } } },
+        transaction: {
+          status: TransactionStatus.COMPLETED,
+          ...(customerId ? { customerId } : {}),
+          ...(mobileDigits ? { customer: { mobile: mobileDigits } } : {}),
+          ...(after || before ? { transactionAt: { ...(after ? {gte:after} : {}), ...(before ? {lte:before} : {}) } } : {}),
+        },
+      },
+      select: {
+        payoutDestination: true,
+        financialAccount: { select: { id:true,accountName:true,provider:{select:{name:true}} } },
+        transaction: { select: { id:true,transactionNumber:true,transactionAt:true,customerId:true,customer:{select:{fullName:true,mobile:true}} } },
+      },
+      orderBy:[{transaction:{transactionAt:'desc'}},{id:'desc'}],take:10001,
+    });
+    if(manualPayouts.length>10000)throw new BadRequestException('Too many card payouts. Select a shorter date range.');
+
+    const bankIds=new Set<string>();
+    for(const entry of manualPayouts){
+      const destination=entry.payoutDestination;
+      if(destination && typeof destination==='object' && !Array.isArray(destination)
+        && 'type' in destination && destination.type==='BANK'
+        && 'destinationId' in destination && typeof destination.destinationId==='string'){
+        bankIds.add(destination.destinationId);
+      }
+    }
+    const savedBanks = bankIds.size ? await this.prisma.customerBankAccount.findMany({
+      where:{id:{in:[...bankIds]}},
+      select:{id:true,customerId:true,accountHolderName:true,bankName:true,accountReference:true,ifsc:true},
+    }) : [];
+    const banksById=new Map(savedBanks.map(bank=>[bank.id,bank]));
+
     const groups = new Map<string,ReportRow>();
+    const uniqueByFlow:Record<BankFlow,Set<string>>={CASH_IN:new Set(),CARD_TO_BANK:new Set()};
     const uniqueTransactions = new Set<string>();
     const uniqueBeneficiaries = new Set<string>();
     let skippedIncomplete = 0;
     const put = (bank: BankDetails | null, source: {id:string;accountName:string;provider:{name:string}|null}|null,
       tx:{id:string;transactionNumber:string;transactionAt:Date;customerId:string|null;customer:{fullName:string;mobile:string|null}|null},
-      at:Date, mobileValue?:string|null) => {
+      at:Date, mobileValue?:string|null, flow:BankFlow='CASH_IN') => {
       if (!bank || !source) { skippedIncomplete++; return; }
       const fingerprint = (tx.customerId || mobileValue || 'unknown')+'|'+bank.account+'|'+bank.ifsc;
-      const key=fingerprint+'|'+source.id;
+      const key=flow+'|'+fingerprint+'|'+source.id;
       const existing=groups.get(key);
-      uniqueTransactions.add(tx.id);uniqueBeneficiaries.add(fingerprint);
+      uniqueTransactions.add(tx.id);uniqueByFlow[flow].add(tx.id);uniqueBeneficiaries.add(fingerprint);
       if (existing) {
         // The same provider may be present in more than one split row.
         if (!seen.has(key+'|'+tx.id)) existing.completed++;
@@ -110,7 +171,7 @@ export class BankSuccessReportService {
         }
       } else {
         groups.set(key,{
-          customerId:tx.customerId,customer:tx.customer?.fullName||'',mobile:tx.customer?.mobile||mobileValue||'',
+          flow,customerId:tx.customerId,customer:tx.customer?.fullName||'',mobile:tx.customer?.mobile||mobileValue||'',
           beneficiary:bank.holder||'Bank beneficiary',bank:bank.bank||'',lastFour:bank.account.slice(-4),ifsc:bank.ifsc,
           sourceAccountId:source.id,sourceAccount:source.accountName,
           provider:source.provider?.name||source.accountName,
@@ -136,11 +197,27 @@ export class BankSuccessReportService {
       const bank=linkedBank(x.beneficiaryAccount,x.beneficiary?.beneficiaryName)||linkedBank(x.customerBankAccount);
       put(bank,x.sourceAccount,x.transaction,x.transaction.transactionAt);
     }
+    for(const payment of cardPayments){
+      const d=payment.destinationDetails;
+      const bank=d && typeof d==='object' && !Array.isArray(d) ? linkedBank(d as Record<string,unknown>) : null;
+      put(bank,payment.sourceAccount,payment.transaction,payment.paymentDate,undefined,'CARD_TO_BANK');
+    }
+    for(const entry of manualPayouts){
+      const d=entry.payoutDestination;
+      if(!d || typeof d!=='object' || Array.isArray(d) || !('type' in d) || d.type!=='BANK')continue;
+      const bankId='destinationId' in d && typeof d.destinationId==='string'?d.destinationId:'';
+      const saved=banksById.get(bankId);
+      // Never use a bank registered to another customer, even if its ID appears
+      // in a malformed or older ledger destination snapshot.
+      const bank=saved && saved.customerId===entry.transaction.customerId ? linkedBank(saved) : null;
+      put(bank,entry.financialAccount,entry.transaction,entry.transaction.transactionAt,undefined,'CARD_TO_BANK');
+    }
     return {
       totalCompleted:uniqueTransactions.size,distinctBanks:uniqueBeneficiaries.size,
+      cashInCompleted:uniqueByFlow.CASH_IN.size,cardToBankCompleted:uniqueByFlow.CARD_TO_BANK.size,
       groups:[...groups.values()].sort((a,b)=>b.lastSuccess.getTime()-a.lastSuccess.getTime()),
       skippedIncomplete,
-      note:'Recorded completed bank payouts only. Check the beneficiary is still registered with the provider before paying out. Saving a beneficiary alone is not a success. No ledger or wallet balance changes are made by this report.',
+      note:'Recorded completed Cash In bank transfers and Card Swipe payouts to bank accounts only. Check beneficiary registration and payout evidence with the provider. A saved beneficiary or a card swipe alone is not a successful bank transfer. This report never changes money or ledgers.',
     };
   }
 }

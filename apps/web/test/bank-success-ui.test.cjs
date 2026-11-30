@@ -43,3 +43,15 @@ test("Bank report automatically searches after exact mobile without exposing all
  assert.doesNotMatch(page,/Find history/);
  assert.doesNotMatch(page,/selectedMobile/);
 });
+
+
+test('Credit Card → Bank appears distinctly from Cash In, including inline lookup',()=>{
+ assert.match(page,/Credit Card → Bank/);
+ assert.match(page,/flowName\(row.flow\)/);
+ assert.match(page,/cardToBankCompleted/);
+ assert.match(page,/cashInCompleted/);
+ assert.match(page,/row.flow===flow/);
+ assert.match(cash,/row.flow==="CARD_TO_BANK"/);
+ assert.match(cash,/enteredMobile\?"mobile="/);
+ assert.doesNotMatch(cash,/\^\[6-9\]\\\\d\{9\}/);
+});

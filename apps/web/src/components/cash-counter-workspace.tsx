@@ -55,7 +55,7 @@ type CashInTransferTypeConfig={id:string;name:string;transferMode:"UPI"|"BANK";d
 type QuickSavedDestination={key:string;mode:"BANK"|"UPI";source:"SAVED"|"RECENT";title:string;subtitle:string;accountHolder?:string;accountNumber?:string;ifsc?:string;upi?:string;isLastUsed?:boolean};
 type QuickAepsAccount={id:string;bankName:string;holderName:string;prNumberLastFour?:string|null;aadhaarLastFour?:string|null};
 type QuickServiceReference={id?:string;key?:string;serviceName:string;referenceNumber:string;nickname?:string|null;ownerName?:string|null;providerName?:string|null};
-type BankSuccessRow={customerId:string|null;customer:string;mobile:string;beneficiary:string;bank:string;
+type BankSuccessRow={flow:"CASH_IN"|"CARD_TO_BANK";customerId:string|null;customer:string;mobile:string;beneficiary:string;bank:string;
  lastFour:string;ifsc:string;sourceAccountId:string;sourceAccount:string;provider:string;
  completed:number;lastSuccess:string;latestTransactionNumber:string;latestTransactionId:string};
 type BankSuccessHistory={groups:BankSuccessRow[];totalCompleted:number;skippedIncomplete:number;note:string};
@@ -615,8 +615,8 @@ export default function CashCounterWorkspace({
     if(quickDirection!=="IN"||quickPurpose!=="TRANSFER"||quickBeneficiaryMode!=="BANK"){
       setQuickBankHistory(null);setQuickBankHistoryError("");setQuickBankHistoryLoading(false);return;
     }
-    const enteredMobile=/^[6-9]\\d{9}$/.test(quickMobile.trim())?quickMobile.trim():
-      /^[6-9]\\d{9}$/.test(quickCustomerLookup.trim())?quickCustomerLookup.trim():"";
+    const enteredMobile=/^[6-9]\d{9}$/.test(quickMobile.trim())?quickMobile.trim():
+      /^[6-9]\d{9}$/.test(quickCustomerLookup.trim())?quickCustomerLookup.trim():"";
     const query=enteredMobile?"mobile="+encodeURIComponent(enteredMobile):
       quickCustomerId?"customerId="+encodeURIComponent(quickCustomerId):"";
     if(!query){setQuickBankHistory(null);setQuickBankHistoryError("");setQuickBankHistoryLoading(false);return;}
@@ -1564,7 +1564,7 @@ export default function CashCounterWorkspace({
                 quickBankHistory?.groups.length?<div className="mt-2 space-y-1.5">{quickBankHistory.groups.slice(0,6).map((row,index)=>
                   <div key={row.sourceAccountId+row.lastFour+index} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[var(--surface-soft)] px-3 py-2 text-[11px]">
                     <span><strong>{row.beneficiary}</strong> · {row.bank||"Bank"} ••••{row.lastFour}<span className="block text-[var(--text-muted)]">Last completed · {new Date(row.lastSuccess).toLocaleDateString("en-IN",{timeZone:"Asia/Kolkata"})}</span></span>
-                    <span className="font-black text-[var(--accent)]">{row.sourceAccount} · {row.completed} completed</span>
+                    <span className="font-black text-[var(--accent)]">{row.flow==="CARD_TO_BANK"?"Card → Bank · ":"Cash In · "}{row.sourceAccount} · {row.completed} completed</span>
                   </div>)}</div>:<p className="mt-2 text-xs text-[var(--text-muted)]">No traceable completed bank transfer through a recorded source for this customer/mobile.</p>}
               <p className="mt-2 text-[10px] leading-4 text-amber-800">Past completion is not proof that the beneficiary is still registered with the provider. Confirm on its platform before paying out. No money moves from this lookup.</p>
             </div>:null}

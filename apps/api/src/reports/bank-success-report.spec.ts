@@ -12,9 +12,12 @@ const cash=(id:string,suffix:string,allocations:any[])=>({
   mobileNumber:'9000000000',customerBankAccount:null,beneficiaryAccount:null,
   sourceAllocations:allocations,sourceAccount:null,transaction:txn(id),
 });
-const setup=(quick:any[]=[])=>(()=>{
+const setup=(quick:any[]=[],payments:any[]=[],manual:any[]=[],banks:any[]=[])=>(()=>{
  const db:any={quickCashTransferDetail:{findMany:vi.fn(async()=>quick)},
-  cashTransferDetail:{findMany:vi.fn(async()=>[])}};
+  cashTransferDetail:{findMany:vi.fn(async()=>[])},
+  payablePayment:{findMany:vi.fn(async()=>payments)},
+  customerLedgerEntryDetail:{findMany:vi.fn(async()=>manual)},
+  customerBankAccount:{findMany:vi.fn(async()=>banks)}};
  return {db,service:new BankSuccessReportService(db)};
 })();
 
@@ -60,5 +63,71 @@ describe('Bank Success Report: confirmed historical rows, no financial writes',(
   await expect(service.history('2026-11-26','2026-11-25')).rejects.toBeInstanceOf(BadRequestException);
   await expect(service.history(undefined,undefined,undefined,'123')).rejects.toBeInstanceOf(BadRequestException);
   await expect(service.history(undefined,undefined,'nope')).rejects.toBeInstanceOf(BadRequestException);
+ });
+});
+
+
+describe('Card Swipe → bank payout history',()=>{
+ const cardBank={accountHolderName:'CARD PAYOUT CUSTOMER',bankName:'State Bank of India',
+   accountReference:'123456789012',ifsc:'SBIN0001234'};
+ const bankDest={id:'bank-abc',customerId:'11111111-1111-4111-8111-111111111111',...cardBank};
+ const paid=(id:string,bank=true)=>({
+   destinationDetails:bank?{...cardBank}:null,
+   paymentDate:new Date('2026-11-25T14:00:00Z'),
+   sourceAccount:source('wallet-1','24PAY'),transaction:txn(id),
+ });
+ const manual=(id:string,bankId='bank-abc')=>({
+   payoutDestination:{type:'BANK',destinationId:bankId},
+   financialAccount:source('wallet-2','DIGISEVA'),transaction:txn(id),
+ });
+ it('includes only completed Card Swipe-linked bank payout types',async()=>{
+  const {db,service}=setup([], [paid('card-payment')],[manual('card-manual')],[bankDest]);
+  const report=await service.history(undefined,undefined,txn('one').customerId!);
+  expect(report.totalCompleted).toBe(2);
+  expect(report.cardToBankCompleted).toBe(2);
+  expect(report.cashInCompleted).toBe(0);
+  expect(report.groups).toHaveLength(2);
+  expect(report.groups.every(x=>x.flow==='CARD_TO_BANK')).toBe(true);
+  expect(report.groups.map(x=>x.sourceAccount).sort()).toEqual(['24PAY','DIGISEVA']);
+  expect(report.groups.map(x=>x.lastFour)).toEqual(['9012','9012']);
+  expect(JSON.stringify(report)).not.toContain(cardBank.accountReference);
+  const payWhere=db.payablePayment.findMany.mock.calls[0][0].where;
+  expect(payWhere.status).toBe('COMPLETED');
+  expect(payWhere.destinationType).toBe('CUSTOMER_BANK');
+  expect(payWhere.payable.sourceTransaction.transactionType).toBe('CARD_SWIPE');
+  expect(payWhere.transaction.status).toBe('COMPLETED');
+  const manualWhere=db.customerLedgerEntryDetail.findMany.mock.calls[0][0].where;
+  expect(manualWhere.direction).toBe('PAY_OUT');
+  expect(manualWhere.allocations.some.payable.sourceTransaction.transactionType).toBe('CARD_SWIPE');
+  expect(manualWhere.transaction.status).toBe('COMPLETED');
+ });
+ it('keeps Cash In and Card Swipe payout categories separate for the same account/wallet',async()=>{
+  const a=cash('cash-in','9012',[{sourceAccount:source('wallet-1','24PAY')}]);
+  a.beneficiaryDetails=JSON.stringify({accountHolder:cardBank.accountHolderName,
+    accountNumber:cardBank.accountReference,ifsc:cardBank.ifsc,bankName:cardBank.bankName});
+  const report=await setup([a],[paid('card-payment')]).service.history();
+  expect(report.totalCompleted).toBe(2);
+  expect(report.cashInCompleted).toBe(1);
+  expect(report.cardToBankCompleted).toBe(1);
+  expect(report.groups).toHaveLength(2);
+  expect(new Set(report.groups.map(x=>x.flow)).size).toBe(2);
+ });
+ it('excludes invalid destination and cross-customer bank reference',async()=>{
+  const foreign={...bankDest,customerId:'22222222-2222-4222-8222-222222222222'};
+  const report=await setup([],[paid('missing',false)],[manual('bad','bank-abc')],[foreign]).service.history();
+  expect(report.totalCompleted).toBe(0);
+  expect(report.skippedIncomplete).toBe(2);
+ });
+ it('applies exact IST range and mobile filters to card payouts',async()=>{
+  const {db,service}=setup();
+  await service.history('2026-11-25','2026-11-26',undefined,'9000000000');
+  const paymentWhere=db.payablePayment.findMany.mock.calls[0][0].where;
+  expect(paymentWhere.transaction.customer.mobile).toBe('9000000000');
+  expect(paymentWhere.paymentDate.gte.toISOString()).toBe('2026-11-24T18:30:00.000Z');
+  expect(paymentWhere.paymentDate.lte.toISOString()).toBe('2026-11-26T18:29:59.999Z');
+  const manualWhere=db.customerLedgerEntryDetail.findMany.mock.calls[0][0].where.transaction;
+  expect(manualWhere.customer.mobile).toBe('9000000000');
+  expect(manualWhere.transactionAt.gte.toISOString()).toBe('2026-11-24T18:30:00.000Z');
+  expect(manualWhere.transactionAt.lte.toISOString()).toBe('2026-11-26T18:29:59.999Z');
  });
 });
