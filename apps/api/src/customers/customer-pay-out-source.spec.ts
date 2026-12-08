@@ -49,7 +49,7 @@ describe('Pay Out source suggestions from Pay In', () => {
       sourceAccountId: sourceAccount.id, sourceAccount, paymentDate: when,
       transactionId: 'payout-tx-1',
       transaction: { transactionNumber: 'PAYOUT-1' },
-      destinationLabel: 'Customer bank', destinationReference: null, referenceNumber: null,
+      destinationType: 'CUSTOMER_BANK', destinationLabel: 'Customer bank', destinationReference: '123456789012', referenceNumber: null,
     };
     const swipe = {
       id: 'swipe-1', providerId: 'provider-1', gatewayId: 'gateway-1',
@@ -92,6 +92,15 @@ describe('Pay Out source suggestions from Pay In', () => {
     const service = new CustomersService(prisma as never,null as never,null as never,null as never,null as never);
     const result = await service.getCardLedger('customer-1');
     expect(result.payInSources).toHaveLength(0);
+    expect(result.period.rows.find(row => row.transactionId === 'payout-tx-1')).toMatchObject({
+      kind: 'CUSTOMER_PAYOUT', remarks: 'Pay Out · PaySwitch Wallet', debit: 4000,
+      detail: 'Example Bank •••• 1234 · Paid to Customer bank · ••••9012 · Matched SWIPE-1',
+    });
+    expect(result.period.rows.find(row => row.transactionId === 'tx-old-out')).toMatchObject({
+      kind: 'PAY_OUT', remarks: 'Pay Out · Example Bank', debit: 50,
+      detail: expect.stringContaining('Note: test'),
+    });
+
     expect(result.swipeSummary).toEqual({
       grossSwipe: 4100, customerCharges: 100,
       netSwipePayable: 4000, swipeCount: 1,

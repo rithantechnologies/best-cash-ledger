@@ -9,6 +9,7 @@ import { JournalEntry, LedgerService } from '../ledger/ledger.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { findCustomerIdsForSearch } from './customer-search-filter.js';
 import { cardLedgerDateWindow } from './card-ledger-date-window.js';
+import { ledgerPaymentTitle, ledgerPaymentDestination, ledgerPaymentNote } from './card-ledger-payment-display.js';
 import { CreateCustomerDto } from './dto/create-customer.dto.js';
 import { CreateQuickCustomerCardDto } from './dto/create-quick-customer-card.dto.js';
 import { CreateCardDto } from './dto/create-card.dto.js';
@@ -1523,11 +1524,11 @@ export class CustomersService {
           at: payment.paymentDate,
           priority: 20,
           kind: 'CUSTOMER_PAYOUT',
-          remarks: 'Customer payout · ' + payment.sourceAccount.accountName,
+          remarks: ledgerPaymentTitle('PAY_OUT', payment.sourceAccount.accountName),
           detail: [
             cardLabel,
-            payment.destinationLabel ?? null,
-            payment.destinationReference ?? null,
+            ledgerPaymentDestination(payment),
+            'Matched ' + tx.transactionNumber,
           ].filter(Boolean).join(' · '),
           debit: Number(payment.amount),
           credit: 0,
@@ -1585,11 +1586,11 @@ export class CustomersService {
             at: payment.paymentDate,
             priority: 30,
             kind: 'CUSTOMER_PAYOUT',
-            remarks: 'Customer payout · ' + payment.sourceAccount.accountName,
+            remarks: ledgerPaymentTitle('PAY_OUT', payment.sourceAccount.accountName),
             detail: [
               cardLabel,
-              payment.destinationLabel ?? 'Excess recovery paid back',
-              payment.destinationReference ?? null,
+              ledgerPaymentDestination(payment) || 'Excess recovery paid back',
+              'Matched ' + recovery.transaction.transactionNumber,
             ].filter(Boolean).join(' · '),
             debit: Number(payment.amount),
             credit: 0,
@@ -1637,12 +1638,13 @@ export class CustomersService {
         at: entry.transaction.transactionAt,
         priority: 40,
         kind: isPayIn ? 'PAY_IN' : 'PAY_OUT',
-        remarks: (isPayIn ? 'Pay In · ' : 'Pay Out · ') + entry.remarks,
+        remarks: ledgerPaymentTitle(isPayIn ? 'PAY_IN' : 'PAY_OUT', entry.financialAccount.accountName),
         detail: [
           cardLabel,
           (isPayIn ? 'Received in ' : 'Paid from ') + entry.financialAccount.accountName,
           !isPayIn && entry.payoutDestination && typeof entry.payoutDestination === 'object' && !Array.isArray(entry.payoutDestination) && 'label' in entry.payoutDestination ? 'Paid to ' + String(entry.payoutDestination.label) : null,
           matchedLabels.length ? 'Matched ' + matchedLabels.join(', ') : 'Unallocated / on-account',
+          ledgerPaymentNote(entry.remarks),
         ].filter(Boolean).join(' · '),
         debit: isPayIn ? 0 : movementAmount,
         credit: isPayIn ? movementAmount : 0,

@@ -50,7 +50,7 @@ jobs:
           node --test apps/web/test/card-swipe-gateway-rate.test.mjs apps/web/test/card-swipe-latest-card-prefill.test.cjs apps/web/test/card-swipe-gateway-stability.test.cjs apps/web/test/quick-card-swipe-existing-customer.test.cjs
           node --test apps/web/test/follow-ups-ui.test.cjs apps/web/test/follow-up-planned-amount.test.mjs apps/web/test/card-swipe-today-ist.test.mjs apps/web/test/card-swipe-history-date.test.cjs apps/web/test/follow-up-completed-csv.test.mjs
           cd apps/api
-          npx vitest run src/reports/bank-success-report.spec.ts src/reports/card-swipe-report.spec.ts src/transactions/card-swipe-business-date.spec.ts src/finance/payout-charge-guard.spec.ts src/follow-ups/reminder-windows.spec.ts src/follow-ups/follow-ups.service.spec.ts src/follow-ups/customer-summary.spec.ts src/follow-ups/partial-swipes.spec.ts src/follow-ups/completed-report.spec.ts --maxWorkers=1
+          npx vitest run src/customers/card-ledger-payment-display.spec.ts src/customers/customer-pay-out-source.spec.ts src/reports/bank-success-report.spec.ts src/reports/card-swipe-report.spec.ts src/transactions/card-swipe-business-date.spec.ts src/finance/payout-charge-guard.spec.ts src/follow-ups/reminder-windows.spec.ts src/follow-ups/follow-ups.service.spec.ts src/follow-ups/customer-summary.spec.ts src/follow-ups/partial-swipes.spec.ts src/follow-ups/completed-report.spec.ts --maxWorkers=1
 
       - name: Verify Daily Cash drawer and wallet posting safeguards
         working-directory: apps/api
