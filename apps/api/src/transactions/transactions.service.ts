@@ -6025,6 +6025,50 @@ export class TransactionsService {
           where: { id: original.providerSettlementSource.id },
           data: { dueAt: shift(original.providerSettlementSource.dueAt) },
         });
+        // Only receipts generated automatically at swipe entry share its business date.
+        // A manual receipt or a receipt whose date was independently edited is separate.
+        if (original.cardSwipe && original.status === TransactionStatus.COMPLETED) {
+          const receipts = await tx.providerSettlementReceipt.findMany({
+            where: {
+              settlementId: original.providerSettlementSource.id,
+              status: 'COMPLETED',
+              transaction: {
+                status: TransactionStatus.COMPLETED,
+                idempotencyKey: { startsWith: 'AUTOSETTLE:' + original.providerSettlementSource.id },
+              },
+            },
+            include: { transaction: { include: { journal: true } } },
+          });
+          for (const receipt of receipts) {
+            const independentlyEdited = await tx.auditLog.findFirst({
+              where: { entityType: 'TRANSACTION', entityId: receipt.transactionId, action: 'UPDATE_LINKED_DATES' },
+              select: { id: true },
+            });
+            if (independentlyEdited) continue;
+            await tx.transaction.update({
+              where: { id: receipt.transactionId },
+              data: { transactionAt: corrected, updatedById: userId },
+            });
+            await tx.providerSettlementReceipt.update({
+              where: { id: receipt.id }, data: { receivedAt: corrected },
+            });
+            if (receipt.transaction.journal) {
+              await tx.ledgerJournal.update({
+                where: { id: receipt.transaction.journal.id }, data: { postingDate: corrected },
+              });
+            }
+            await tx.auditLog.create({ data: {
+              userId, entityType: 'TRANSACTION', entityId: receipt.transactionId,
+              action: 'SYNC_SWIPE_SETTLEMENT_DATE', reason: dto.reason.trim(),
+              oldValues: { transactionAt: receipt.transaction.transactionAt.toISOString(),
+                receivedAt: receipt.receivedAt.toISOString(),
+                journalPostingDate: receipt.transaction.journal?.postingDate.toISOString() ?? null },
+              newValues: { transactionAt: corrected.toISOString(), receivedAt: corrected.toISOString(),
+                journalPostingDate: receipt.transaction.journal ? corrected.toISOString() : null,
+                sourceTransactionId: id },
+            } });
+          }
+        }
       }
 
       if (original.providerSettlementReceipt) {

@@ -2,6 +2,7 @@
 /* eslint-disable react-hooks/set-state-in-effect */
 /* eslint-disable react-hooks/exhaustive-deps */
 
+import { CardBillingFields, billingPayload, billingSummary, type CardBilling } from "@/components/card-billing-fields";
 import { AccountBrandIcon } from "@/components/account-brand-icon";
 import { BankAccountImageEditor } from "@/components/bank-account-image-editor";
 import { SearchableSelect } from "@/components/searchable-select";
@@ -12,7 +13,7 @@ import { AppShell } from "@/components/app-shell";
 import { EmptyState, PageFrame, SectionHeading, Surface } from "@/components/ui";
 import { apiFetch } from "@/lib/api";
 
-type Account={
+type Account=CardBilling & {
   id:string;accountName:string;accountType:string;accountNature:string;usageType:string;
   bankName:string|null;accountReference:string|null;lastFourDigits:string|null;
   currentBalance:number;openingBalance?:string|number;creditLimit:number|null;availableCredit:number|null;isActive:boolean;
@@ -255,7 +256,7 @@ export default function AccountsPage(){
     setReference("");setLast4("");setGatewayName("");setGatewayChargeType("PERCENTAGE");setGatewayRate("");
   }
   async function submit(event:FormEvent){
-    event.preventDefault();setSaving(true);setError("");
+    event.preventDefault();const billing=billingPayload(event.currentTarget as HTMLFormElement);setSaving(true);setError("");
     try{
       if(type==="PROVIDER_WALLET"){
         const providerName=name.trim().replace(/\s+wallet$/i,"");
@@ -269,7 +270,7 @@ export default function AccountsPage(){
         }
       }else{
         await apiFetch("/accounts",{method:"POST",body:JSON.stringify({
-          accountName:name.trim(),accountType:type,
+          accountName:name.trim(),accountType:type,...(type==="OWNER_CREDIT_CARD"?billing:{}),
           accountNature:type==="OWNER_CREDIT_CARD"?"LIABILITY":"ASSET",
           usageType:usage,openingBalance:Number(opening||0),
           creditLimit:type==="OWNER_CREDIT_CARD"&&limit?Number(limit):undefined,
@@ -288,11 +289,11 @@ export default function AccountsPage(){
     setError("");
   }
   async function saveEdit(event:FormEvent){
-    event.preventDefault();if(!editing)return;
+    event.preventDefault();if(!editing)return;const billing=billingPayload(event.currentTarget as HTMLFormElement);
     setSaving(true);setError("");
     try{
       await apiFetch("/accounts/"+editing.id,{method:"PATCH",body:JSON.stringify({
-        accountName:editName.trim(),usageType:editUsage,
+        accountName:editName.trim(),usageType:editUsage,...(editing.accountType==="OWNER_CREDIT_CARD"?billing:{}),
         accountReference:editRef.trim()||null,
         lastFourDigits:editLast4.trim()||null,
         creditLimit:editing.accountType==="OWNER_CREDIT_CARD"&&editLimit.trim()?Number(editLimit):undefined,
@@ -443,7 +444,7 @@ export default function AccountsPage(){
                       <p className="truncate text-sm font-extrabold tracking-[-.01em] text-[var(--text)]">{account.accountName}</p>
                       {!account.isActive?<span className="shrink-0 rounded-full bg-slate-100 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-[.04em] text-slate-500">Inactive</span>:null}
                     </div>
-                    <p className="mt-0.5 truncate text-xs text-[var(--text-muted)]">{secondary}</p>
+                    <p className="mt-0.5 truncate text-xs text-[var(--text-muted)]">{secondary}</p>{isCard&&billingSummary(account)?<p className="mt-1 text-xs font-semibold text-amber-700">{billingSummary(account)}</p>:null}
                     {isCard&&limit>0?<div className="mt-2 max-w-[260px]">
                       <div className="flex items-center justify-between gap-2 text-[11px]">
                         <span className="font-semibold text-emerald-700">{money(account.availableCredit??0)} available</span>
@@ -493,6 +494,7 @@ export default function AccountsPage(){
           {role==="OWNER"?<label className="block"><span className="mb-1.5 block text-sm font-semibold">{type==="OWNER_CREDIT_CARD"?"Opening outstanding":type==="CASH"?"Current physical cash":"Opening balance"}</span><input className="app-control" type="number" min="0" step="0.01" inputMode="decimal" value={opening} onChange={(e)=>setOpening(e.target.value)}/>{type==="CASH"?<span className="mt-1 block text-xs text-[var(--text-muted)]">Enter the cash already held in this reserve/drawer.</span>:null}</label>:null}
           {type==="OWNER_CREDIT_CARD"?<label className="block sm:col-span-2"><span className="mb-1.5 block text-sm font-semibold">Credit limit</span><input className="app-control" type="number" min="0.01" step="0.01" inputMode="decimal" value={limit} onChange={(e)=>setLimit(e.target.value)} placeholder="Total card limit" required/></label>:null}</>:null}
         </div>
+        {type==="OWNER_CREDIT_CARD"?<CardBillingFields key="add-billing"/>:null}
         {type!=="PROVIDER_WALLET"?<details className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3.5 py-3">
           <summary className="cursor-pointer text-sm font-semibold text-[var(--text)]">Optional account details</summary>
           <div className="mt-3 grid gap-3 sm:grid-cols-2">
@@ -521,6 +523,7 @@ export default function AccountsPage(){
           <label className="block"><span className="mb-1.5 block text-sm font-semibold">Use</span><SearchableSelect className="app-control" value={editUsage} onChange={(e)=>setEditUsage(e.target.value)}><option value="BUSINESS">Business</option><option value="PERSONAL">Personal</option><option value="MIXED">Mixed</option></SearchableSelect></label>
           {editing.accountType==="OWNER_CREDIT_CARD"?<label className="block sm:col-span-2"><span className="mb-1.5 block text-sm font-semibold">Credit limit</span><input className="app-control" type="number" min="0.01" step="0.01" value={editLimit} onChange={(e)=>setEditLimit(e.target.value)} required/></label>:null}
         </div>
+        {editing.accountType==="OWNER_CREDIT_CARD"?<CardBillingFields key={editing.id} value={editing}/>:null}
         {role==="OWNER"&&["BANK","UPI"].includes(editing.accountType)?<BankAccountImageEditor account={editing} version={bankImageVersion} onChanged={()=>setBankImageVersion(v=>v+1)}/>:null}
         {editing.accountType!=="CASH"?<details className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] px-3.5 py-3">
           <summary className="cursor-pointer text-sm font-semibold text-[var(--text)]">Optional account details</summary>

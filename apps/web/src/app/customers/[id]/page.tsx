@@ -1,6 +1,7 @@
 "use client";
 /* eslint-disable react-hooks/exhaustive-deps, react-hooks/set-state-in-effect */
 
+import { CardBillingFields, billingPayload, billingSummary, type CardBilling } from "@/components/card-billing-fields";
 import { SearchableSelect } from "@/components/searchable-select";
 import { FormEvent, useEffect, useRef, useState } from "react";
 import Link from "next/link";
@@ -24,7 +25,7 @@ import { defaultPaidToCustomerBank } from "@/lib/customer-bank-payout-default.mj
 const DEMO_TEST_NUMBERS = ["4242424242424242", "5555555555554444", "4000000000000002", "4111111111111111"];
 // The development demo accepts typed 16-digit samples, not actual card PANs.
 const isSafeDemoNumber=(value:string)=>/^\d{16}$/.test(value);
-type Card={id:string;bankName:string;cardType:string|null;lastFourDigits:string;nickname:string|null;isActive:boolean};
+type Card=CardBilling & {id:string;bankName:string;cardType:string|null;lastFourDigits:string;nickname:string|null;isActive:boolean};
 type Bank={id:string;accountHolderName:string;bankName:string;accountReference:string;ifsc:string|null;isActive:boolean};
 type Upi={id:string;accountName:string;upiId:string|null;mobileNumber:string|null;providerName:string|null;isActive:boolean};
 type EbConnection={id:string;serviceName:string;nickname:string|null;ownerName:string|null;providerName:string|null;referenceNumber:string;isActive:boolean};
@@ -65,7 +66,7 @@ const shiftBusinessDate=(date:string,days:number)=>{
  const value=new Date(date+"T12:00:00Z");value.setUTCDate(value.getUTCDate()+days);
  return value.toISOString().slice(0,10);
 };
-const dateWithCurrentLocalTime=(date:string)=>{const now=new Date(),[year,month,day]=date.split("-").map(Number);return new Date(year,month-1,day,now.getHours(),now.getMinutes(),now.getSeconds(),now.getMilliseconds()).toISOString();};
+const localTimeValue=()=>new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Kolkata",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).format(new Date());
 
 export default function CustomerDetailPage(){
  const {id}=useParams<{id:string}>();
@@ -104,7 +105,7 @@ export default function CustomerDetailPage(){
  const [ledgerUnallocatedConfirmed,setLedgerUnallocatedConfirmed]=useState(false);
  const ledgerSaveRetryRef=useRef<{fingerprint:string;key:string}|null>(null);
  const [ledgerCashConfirmed,setLedgerCashConfirmed]=useState(false);
- const [ledgerEntryAmount,setLedgerEntryAmount]=useState(""),[ledgerEntryDate,setLedgerEntryDate]=useState(localDateValue),[ledgerEntryAccountId,setLedgerEntryAccountId]=useState(""),[ledgerEntryCardId,setLedgerEntryCardId]=useState(""),[ledgerEntryRemarks,setLedgerEntryRemarks]=useState(""),[ledgerEntryReference,setLedgerEntryReference]=useState(""),[ledgerEntryNote,setLedgerEntryNote]=useState(""),[ledgerAllocations,setLedgerAllocations]=useState<Record<string,string>>({});
+ const [ledgerEntryAmount,setLedgerEntryAmount]=useState(""),[ledgerEntryDate,setLedgerEntryDate]=useState(localDateValue),[ledgerEntryTime,setLedgerEntryTime]=useState(localTimeValue),[ledgerEntryAccountId,setLedgerEntryAccountId]=useState(""),[ledgerEntryCardId,setLedgerEntryCardId]=useState(""),[ledgerEntryRemarks,setLedgerEntryRemarks]=useState(""),[ledgerEntryReference,setLedgerEntryReference]=useState(""),[ledgerEntryNote,setLedgerEntryNote]=useState(""),[ledgerAllocations,setLedgerAllocations]=useState<Record<string,string>>({});
  const [addKind,setAddKind]=useState<AddKind>(null),[toggleTarget,setToggleTarget]=useState<ToggleTarget>(null);
  const [bankName,setBankName]=useState(""),[holder,setHolder]=useState(""),[accountRef,setAccountRef]=useState(""),[ifsc,setIfsc]=useState("");
  const [upiName,setUpiName]=useState(""),[upiId,setUpiId]=useState(""),[upiMobile,setUpiMobile]=useState(""),[upiProvider,setUpiProvider]=useState(""),[upiError,setUpiError]=useState("");
@@ -293,7 +294,7 @@ function switchView(next:"details"|"activity"){
 
  function resetLedgerEntry(){
   ledgerSaveRetryRef.current=null;
-  setLedgerPayoutDestination("");setLedgerPayoutDetails("");setLedgerPaidFromManual(false);setLedgerCashConfirmed(false);setLedgerEntryDirection(null);setLedgerEntryAmount("");setLedgerEntryDate(localDateValue());setLedgerEntryAccountId("");setLedgerEntryCardId("");setLedgerEntryRemarks("");setLedgerEntryReference("");setLedgerEntryNote("");setLedgerAllocations({});setLedgerPayOutMatchChoice("");setLedgerUnallocatedConfirmed(false);setLedgerEntryError("");
+  setLedgerPayoutDestination("");setLedgerPayoutDetails("");setLedgerPaidFromManual(false);setLedgerCashConfirmed(false);setLedgerEntryDirection(null);setLedgerEntryAmount("");setLedgerEntryDate(localDateValue());setLedgerEntryTime(localTimeValue());setLedgerEntryAccountId("");setLedgerEntryCardId("");setLedgerEntryRemarks("");setLedgerEntryReference("");setLedgerEntryNote("");setLedgerAllocations({});setLedgerPayOutMatchChoice("");setLedgerUnallocatedConfirmed(false);setLedgerEntryError("");
  }
  function openLedgerEntry(direction:LedgerEntryDirection){
   ledgerSaveRetryRef.current=null;
@@ -316,7 +317,7 @@ function switchView(next:"details"|"activity"){
    ?Object.fromEntries(eligiblePayables.filter(item=>Number(item.remainingAmount)>0).map(item=>[item.targetId,String(item.remainingAmount)]))
    :defaultMatch.allocations;
   // Default Paid To to the unique customer bank independently of the matched swipe.
-  setLedgerPayoutDestination(direction==="PAY_OUT"?defaultPaidToCustomerBank(c?.bankAccounts):"");setLedgerPayoutDetails("");setLedgerPaidFromManual(false);setLedgerCashConfirmed(false);setLedgerEntryDirection(direction);setLedgerEntryAmount(nextAmount);setLedgerEntryDate(localDateValue());setLedgerEntryAccountId("");setLedgerEntryCardId(nextCardId);setLedgerEntryRemarks("");setLedgerEntryReference("");setLedgerEntryNote("");setLedgerPayOutMatchChoice(defaultMatch.choice);setLedgerUnallocatedConfirmed(false);setLedgerAllocations(direction==="PAY_OUT"?initialAllocations:direction==="PAY_IN"&&nextAmount?suggestedLedgerAllocations(nextAmount,direction,nextPayable?.cardId??ledgerCardId):{});setLedgerEntryError("");
+  setLedgerPayoutDestination(direction==="PAY_OUT"?defaultPaidToCustomerBank(c?.bankAccounts):"");setLedgerPayoutDetails("");setLedgerPaidFromManual(false);setLedgerCashConfirmed(false);setLedgerEntryDirection(direction);setLedgerEntryAmount(nextAmount);setLedgerEntryDate(localDateValue());setLedgerEntryTime(localTimeValue());setLedgerEntryAccountId("");setLedgerEntryCardId(nextCardId);setLedgerEntryRemarks("");setLedgerEntryReference("");setLedgerEntryNote("");setLedgerPayOutMatchChoice(defaultMatch.choice);setLedgerUnallocatedConfirmed(false);setLedgerAllocations(direction==="PAY_OUT"?initialAllocations:direction==="PAY_IN"&&nextAmount?suggestedLedgerAllocations(nextAmount,direction,nextPayable?.cardId??ledgerCardId):{});setLedgerEntryError("");
  }
  function matchingLedgerItems(direction=ledgerEntryDirection,cardId=ledgerEntryCardId){
   const items=direction==="PAY_IN"?(cardLedger?.openPayInItems??[]):(cardLedger?.openPayOutItems??[]);
@@ -337,7 +338,7 @@ function switchView(next:"details"|"activity"){
   if(ledgerNonCashSourceCashDestinationMismatch){setLedgerEntryError("Cash handed to customer must be paid from an actual cash drawer, not a bank or wallet. Record any wallet-to-drawer transfer separately first.");return;}
   if(ledgerEntryDirection==="PAY_OUT"&&!ledgerPayoutDestination){setLedgerEntryError("Choose where the customer received this payout.");return;}
   if(ledgerEntryDirection==="PAY_OUT"&&(ledgerPayoutDestination==="OTHER"||ledgerPayoutDestination==="OTHER_CARD")&&!ledgerPayoutDetails.trim()){setLedgerEntryError("Enter who received the payout or the destination details.");return;}
-  if(!ledgerEntryDate){setLedgerEntryError("Choose the entry date.");return;}
+  if(!ledgerEntryDate||!ledgerEntryTime){setLedgerEntryError("Choose the entry date and time.");return;}
   if(ledgerEntryDate>localDateValue()){setLedgerEntryError("Entry date cannot be in the future.");return;}
   const openItems=matchingLedgerItems();
   if(ledgerEntryDirection==="PAY_OUT" && openItems.length && !ledgerPayOutMatchChoice){
@@ -364,12 +365,12 @@ function switchView(next:"details"|"activity"){
   setLedgerEntryBusy(true);setLedgerEntryError("");
   try{
    const [payoutKind,payoutId]=ledgerPayoutDestination.split(":");
-   const payoutPayload={direction:ledgerEntryDirection,amount,financialAccountId:effectiveLedgerEntryAccountId,physicalCashConfirmed:ledgerIsPhysicalCash?ledgerCashConfirmed:undefined,sourcePayInTransactionId:ledgerEntryDirection==="PAY_OUT"&&!ledgerPaidFromManual&&!providerWalletSuggestion&&historicPayOutAccount&&fundingSuggestion?.kind==="PAY_IN"?fundingSuggestion.source.transactionId:undefined,customerCardId:ledgerEntryCardId||undefined,allocations,remarks:ledgerEntryRemarks.trim()||undefined,transactionAt:dateWithCurrentLocalTime(ledgerEntryDate),referenceNumber:ledgerEntryReference.trim()||undefined,notes:ledgerEntryNote.trim()||undefined,...(ledgerEntryDirection==="PAY_OUT"?{payoutDestinationType:payoutKind,payoutDestinationId:payoutId||undefined,payoutDestinationDetails:["OTHER","OTHER_CARD"].includes(payoutKind)?ledgerPayoutDetails.trim():undefined}:{})};
+   const payoutPayload={direction:ledgerEntryDirection,amount,financialAccountId:effectiveLedgerEntryAccountId,physicalCashConfirmed:ledgerIsPhysicalCash?ledgerCashConfirmed:undefined,sourcePayInTransactionId:ledgerEntryDirection==="PAY_OUT"&&!ledgerPaidFromManual&&!providerWalletSuggestion&&historicPayOutAccount&&fundingSuggestion?.kind==="PAY_IN"?fundingSuggestion.source.transactionId:undefined,customerCardId:ledgerEntryCardId||undefined,allocations,remarks:ledgerEntryRemarks.trim()||undefined,transactionAt:new Date(ledgerEntryDate+"T"+ledgerEntryTime+":00+05:30").toISOString(),referenceNumber:ledgerEntryReference.trim()||undefined,notes:ledgerEntryNote.trim()||undefined,...(ledgerEntryDirection==="PAY_OUT"?{payoutDestinationType:payoutKind,payoutDestinationId:payoutId||undefined,payoutDestinationDetails:["OTHER","OTHER_CARD"].includes(payoutKind)?ledgerPayoutDetails.trim():undefined}:{})};
    // Reuse the exact same key on a retry after a lost response. A changed
    // field gets a new key; date is compared by business day, not click second.
    const {transactionAt:_submissionTime,...stablePayload}=payoutPayload;
    void _submissionTime;
-   const fingerprint=JSON.stringify({customerId:id,entryDate:ledgerEntryDate,...stablePayload});
+   const fingerprint=JSON.stringify({customerId:id,entryDate:ledgerEntryDate,entryTime:ledgerEntryTime,...stablePayload});
    const previous=ledgerSaveRetryRef.current;
    const key=previous?.fingerprint===fingerprint?previous.key:crypto.randomUUID();
    ledgerSaveRetryRef.current={fingerprint,key};
@@ -413,13 +414,13 @@ function switchView(next:"details"|"activity"){
   finally{setBusy(false);}
  }
  async function addCard(e:FormEvent){
-  e.preventDefault();
+  e.preventDefault();const billing=billingPayload(e.currentTarget as HTMLFormElement);
   if(!/^\d{4}$/.test(cardLastFour)){setCardError("Enter the last 4 card digits.");return;}
   if(demoEnabled&&demoAddNumber && (!isSafeDemoNumber(demoAddNumber) || !demoAddNumber.endsWith(cardLastFour))){setCardError("Enter exactly 16 digits matching the saved last four.");return;}
 
   setBusy(true);setCardError("");
   try{
-   await apiFetch("/customers/"+id+"/cards",{method:"POST",body:JSON.stringify({bankName:cardBank.trim(),cardType:"CREDIT",lastFourDigits:cardLastFour,nickname:cardNickname.trim()||undefined,...(demoEnabled&&demoAddNumber?{demoCardNumber:demoAddNumber}:{})})});
+   await apiFetch("/customers/"+id+"/cards",{method:"POST",body:JSON.stringify({bankName:cardBank.trim(),cardType:"CREDIT",...billing,lastFourDigits:cardLastFour,nickname:cardNickname.trim()||undefined,...(demoEnabled&&demoAddNumber?{demoCardNumber:demoAddNumber}:{})})});
    setAddingCard(false);setCardBank("");setCardLastFour("");setCardNickname("");setDemoAddNumber("");
    setMessage("Card added.");
    await loadDemoStatus();
@@ -460,7 +461,7 @@ function switchView(next:"details"|"activity"){
   }
  }
  async function saveEdit(e:FormEvent){
-  e.preventDefault();if(!edit)return;
+  e.preventDefault();if(!edit)return;const billing=billingPayload(e.currentTarget as HTMLFormElement);
   setEditError("");
   try{
    if(edit.kind==="card"){
@@ -470,9 +471,10 @@ function switchView(next:"details"|"activity"){
     if(editDemoNumber && editDemoNumber!==editOriginalNumber){
      if(!demoEnabled||!isSafeDemoNumber(editDemoNumber)||editDemoNumber.slice(-4)!==e2)throw new Error("Enter exactly 16 digits matching the saved last four.");
      await run(()=>apiFetch("/customers/cards/"+edit.item.id+"/demo-test-number",{method:"POST",body:JSON.stringify({demoNumber:editDemoNumber,bankName:e1.trim(),nickname:e4.trim()})}),"Card number saved.");
+     await apiFetch("/customers/cards/"+edit.item.id,{method:"PATCH",body:JSON.stringify(billing)});
      await loadDemoStatus();
     }else{
-     await run(()=>apiFetch("/customers/cards/"+edit.item.id,{method:"PATCH",body:JSON.stringify({bankName:e1.trim(),lastFourDigits:e2,cardType:"CREDIT",nickname:e4.trim()||undefined})}),"Card updated.");
+     await run(()=>apiFetch("/customers/cards/"+edit.item.id,{method:"PATCH",body:JSON.stringify({bankName:e1.trim(),lastFourDigits:e2,cardType:"CREDIT",...billing,nickname:e4.trim()||undefined})}),"Card updated.");
     }
    }
    else if(edit.kind==="bank"){if(!e2.trim())throw new Error("Choose a bank.");await run(()=>apiFetch("/customers/banks/"+edit.item.id,{method:"PATCH",body:JSON.stringify({accountHolderName:e1.trim(),bankName:e2.trim(),accountReference:e3.trim(),ifsc:e4.trim()||undefined})}),"Bank account updated.");}
@@ -702,7 +704,7 @@ function switchView(next:"details"|"activity"){
    {savedSearch.trim()?<p className="mt-2 text-xs font-semibold text-[var(--text-muted)]" role="status">{savedMatchCount} matching saved {savedMatchCount===1?"item":"items"} · Bank accounts: {foundBanks.length} of {c.bankAccounts.length}</p>:null}
   </Surface>
   <div className="grid gap-4 xl:grid-cols-3">
-   <SavedList title="Saved cards" count={c.cards.length} matchingCount={savedSearch.trim()?foundCards.length:undefined} addLabel="Add card" onAdd={()=>{setCardError("");setDemoAddNumber("");setCardNickname(c.fullName);setAddingCard(true);}}>{foundCards.length?foundCards.map(x=><SavedItem key={x.id} title={x.bankName+" •••• "+x.lastFourDigits} detail={(x.nickname?x.nickname+" · ":"")+"CREDIT · "+(x.isActive?"Active":"Inactive")} active={x.isActive} onEdit={()=>beginEdit({kind:"card",item:x})} onToggle={()=>setToggleTarget({path:"/customers/cards/"+x.id,isActive:x.isActive,label:"card"})} headerAction={demoEnabled&&x.isActive?(demoCardIds.includes(x.id)?<button type="button" className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-indigo-100 bg-white px-2.5 text-xs font-bold text-indigo-700 hover:bg-indigo-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 disabled:opacity-50" onClick={()=>void copyDemoTestNumber(x)} disabled={copyLoadingId===x.id} title="Copy card number" aria-label="Copy card number"><svg aria-hidden="true" viewBox="0 0 24 24" className="h-[18px] w-[18px]" fill="none" stroke="currentColor" strokeWidth="2"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>{copyLoadingId===x.id?"Wait…":"Copy"}</button>:<button type="button" className="inline-flex h-9 items-center justify-center rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600" onClick={()=>beginEdit({kind:"card",item:x})} title="Add full card number" aria-label="Add full card number">Add number</button>):undefined}/>):<EmptyState title={savedSearch.trim()?"No matching cards":"No saved cards"}/>}</SavedList>
+   <SavedList title="Saved cards" count={c.cards.length} matchingCount={savedSearch.trim()?foundCards.length:undefined} addLabel="Add card" onAdd={()=>{setCardError("");setDemoAddNumber("");setCardNickname(c.fullName);setAddingCard(true);}}>{foundCards.length?foundCards.map(x=><SavedItem key={x.id} title={x.bankName+" •••• "+x.lastFourDigits} detail={(x.nickname?x.nickname+" · ":"")+"CREDIT · "+(x.isActive?"Active":"Inactive")+(billingSummary(x)?" · "+billingSummary(x):"")} active={x.isActive} onEdit={()=>beginEdit({kind:"card",item:x})} onToggle={()=>setToggleTarget({path:"/customers/cards/"+x.id,isActive:x.isActive,label:"card"})} headerAction={demoEnabled&&x.isActive?(demoCardIds.includes(x.id)?<button type="button" className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-indigo-100 bg-white px-2.5 text-xs font-bold text-indigo-700 hover:bg-indigo-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 disabled:opacity-50" onClick={()=>void copyDemoTestNumber(x)} disabled={copyLoadingId===x.id} title="Copy card number" aria-label="Copy card number"><svg aria-hidden="true" viewBox="0 0 24 24" className="h-[18px] w-[18px]" fill="none" stroke="currentColor" strokeWidth="2"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>{copyLoadingId===x.id?"Wait…":"Copy"}</button>:<button type="button" className="inline-flex h-9 items-center justify-center rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600" onClick={()=>beginEdit({kind:"card",item:x})} title="Add full card number" aria-label="Add full card number">Add number</button>):undefined}/>):<EmptyState title={savedSearch.trim()?"No matching cards":"No saved cards"}/>}</SavedList>
    <SavedList title="Bank accounts" count={c.bankAccounts.length} matchingCount={savedSearch.trim()?foundBanks.length:undefined} addLabel="Add bank" onAdd={()=>setAddKind("bank")}>{foundBanks.length?foundBanks.map(x=><BankSavedItem key={x.id} bank={x} onEdit={()=>beginEdit({kind:"bank",item:x})} onToggle={()=>setToggleTarget({path:"/customers/banks/"+x.id,isActive:x.isActive,label:"bank account"})}/>):<EmptyState title={savedSearch.trim()?"No matching bank accounts":"No bank accounts"}/>}</SavedList>
    <SavedList title="UPI accounts" count={c.upiAccounts.length} matchingCount={savedSearch.trim()?foundUpi.length:undefined} addLabel="Add UPI" onAdd={()=>setAddKind("upi")}>{foundUpi.length?foundUpi.map(x=><div key={x.id} className={!x.isActive?"rounded-xl bg-[var(--surface-soft)] p-3 opacity-60":"rounded-xl bg-[var(--surface-soft)] p-3"}><div className="flex items-center justify-between gap-2"><strong className="min-w-0 break-words text-sm">{x.accountName}</strong><div className="flex shrink-0 items-center gap-1"><CopyValueButton value={x.accountName} label="UPI account name"/><StatusBadge tone={x.isActive?"emerald":"slate"}>{x.isActive?"Active":"Inactive"}</StatusBadge></div></div><div className="mt-2 divide-y divide-[var(--border)] rounded-lg bg-[var(--surface)] px-3"><SavedCopyField label="UPI ID" value={x.upiId}/><SavedCopyField label="UPI mobile" value={x.mobileNumber}/><SavedCopyField label="Provider" value={x.providerName}/></div><div className="mt-2 flex gap-3"><button type="button" onClick={()=>beginEdit({kind:"upi",item:x})} className="text-xs font-bold text-indigo-600">Edit</button><button type="button" onClick={()=>setToggleTarget({path:"/customers/upi/"+x.id,isActive:x.isActive,label:"UPI account"})} className="text-xs font-bold text-[var(--text-muted)]">{x.isActive?"Retire":"Reactivate"}</button></div></div>):<EmptyState title={savedSearch.trim()?"No matching UPI accounts":"No UPI accounts"}/>}</SavedList>
   </div>
@@ -773,6 +775,7 @@ function switchView(next:"details"|"activity"){
     <Field label="Card bank"><input className={control} name="cashledger_bank" autoComplete="off" value={cardBank} onChange={e=>setCardBank(e.target.value)} placeholder="Bank name" required/></Field>
     <Field label="Last 4 digits"><input className={control} name="cashledger_card_last_four" inputMode="numeric" autoComplete="on" maxLength={4} value={cardLastFour} onChange={e=>setCardLastFour(e.target.value.replace(/\D/g,"").slice(0,4))} placeholder="1234" required/></Field>
     <Field label="Nickname (optional)" className="sm:col-span-2"><input className={control} name="cashledger_nickname" autoComplete="on" value={cardNickname} onChange={e=>setCardNickname(e.target.value)} placeholder="e.g. Personal card"/></Field>
+    <CardBillingFields key={addingCard?"add-open":"add-closed"}/>
     {demoEnabled?<Field label="Card number (16 digits, optional)" className="sm:col-span-2"><input className={control} type="text" name="demo_card_number" inputMode="numeric" autoComplete="off" spellCheck={false} maxLength={16} value={demoAddNumber} onChange={e=>{const digits=e.target.value.replace(/\D/g,"").slice(0,16);setDemoAddNumber(digits);if(digits.length===16)setCardLastFour(digits.slice(-4));}} placeholder="Enter 16-digit number"/></Field>:null}
     {cardError?<p role="alert" className="rounded-xl bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 sm:col-span-2">{cardError}</p>:null}
    </form>
@@ -793,6 +796,7 @@ function switchView(next:"details"|"activity"){
     <div className="grid grid-cols-2 gap-3">
      <Field label={ledgerEntryDirection==="PAY_OUT"?"Pay Out amount · net after customer charges":"Amount"}><input className={control} type="number" min="0.01" step="0.01" inputMode="decimal" value={ledgerEntryAmount} onChange={e=>{const value=e.target.value;setLedgerEntryAmount(value);setLedgerAllocations(ledgerEntryDirection==="PAY_OUT"?payOutAllocationsForChoice(matchingLedgerItems("PAY_OUT",ledgerEntryCardId),value,ledgerPayOutMatchChoice,ledgerAllocations):suggestedLedgerAllocations(value,ledgerEntryDirection,ledgerEntryCardId));setLedgerUnallocatedConfirmed(false);setLedgerEntryError("");}} placeholder="₹ 0.00" required/></Field>
      <Field label="Date"><input className={control} type="date" max={localDateValue()} value={ledgerEntryDate} onChange={e=>{setLedgerEntryDate(e.target.value);setLedgerEntryError("");}} required/></Field>
+     <Field label="Time (IST)"><input className={control} type="time" value={ledgerEntryTime} onChange={e=>{setLedgerEntryTime(e.target.value);setLedgerEntryError("");}} required/></Field>
     </div>
     {linkedSwipe?<div className="space-y-2 rounded-xl border border-indigo-200 bg-indigo-50/60 p-3">
       <div className="flex flex-wrap items-center justify-between gap-2"><span className="text-xs font-black text-indigo-900">Selected Card Swipe · matched to this Pay Out</span><Link className="text-xs font-bold text-indigo-800 underline" href={transactionHref(linkedSwipe.transactionId,"/customers/"+id+"?tab=activity")}>{linkedSwipe.transactionNumber}</Link></div>
@@ -898,6 +902,7 @@ function switchView(next:"details"|"activity"){
      </Field>:null}
      <Field label="Last 4 digits"><input autoComplete="off" name="cashledger_card_last_four" className={control} value={e2} onChange={e=>setE2(e.target.value.replace(/\D/g,"").slice(0,4))} maxLength={4} readOnly={Boolean(demoEnabled&&demoCardIds.includes(edit.item.id))} required/></Field>
      <Field label="Type"><div className={control+" flex items-center bg-slate-50 font-bold"}>CREDIT</div></Field>
+     <CardBillingFields key={edit.item.id} value={edit.item}/>
     </>:null}
     {edit?.kind==="bank"?<><Field label="Account holder"><input name="cashledger_account_holder" autoComplete="on" className={control} value={e1} onChange={e=>setE1(e.target.value)} required/></Field><BankIfscPicker bankName={e2} ifsc={e4} onBankChange={setE2} onIfscChange={setE4}/><Field label="Account reference"><input autoComplete="on" name="cashledger_bank_account_number" className={control} value={e3} onChange={e=>setE3(e.target.value)} required/></Field></>:null}
     {edit?.kind==="upi"?<><Field label="Account name"><input name="cashledger_account_name" autoComplete="on" className={control} value={e1} onChange={e=>setE1(e.target.value)} required/></Field><Field label="UPI ID"><input className={control} value={e2} onChange={e=>setE2(e.target.value)}/></Field><Field label="Mobile"><input name="cashledger_mobile" autoComplete="on" className={control} value={e3} onChange={e=>setE3(e.target.value)}/></Field><Field label="Provider"><input name="cashledger_provider" autoComplete="on" className={control} value={e4} onChange={e=>setE4(e.target.value)}/></Field></>:null}

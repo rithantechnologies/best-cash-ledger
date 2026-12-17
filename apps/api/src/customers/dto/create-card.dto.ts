@@ -1,6 +1,7 @@
+import { CardBillingDto } from '../../finance/card-billing.dto.js';
 import { IsOptional, IsString, Length, Matches, MaxLength } from 'class-validator';
 
-export class CreateCardDto {
+export class CreateCardDto extends CardBillingDto {
   @IsString()
   @MaxLength(100)
   bankName!: string;

@@ -1,7 +1,8 @@
+import { CardBillingDto } from '../../finance/card-billing.dto.js';
 import { AccountNature, AccountType, UsageType } from '@prisma/client';
 import { IsEnum, IsNumber, IsOptional, IsString, Matches, Min } from 'class-validator';
 
-export class CreateAccountDto {
+export class CreateAccountDto extends CardBillingDto {
   @IsString() accountName!: string;
   @IsEnum(AccountType) accountType!: AccountType;
   @IsEnum(AccountNature) accountNature!: AccountNature;

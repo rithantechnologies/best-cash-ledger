@@ -222,6 +222,13 @@ model CustomerTypeConfig {
 }
 
 model CustomerCard {
+  statementDay Int?
+  paymentDueDay Int?
+  statementDate String?
+  paymentDueDate String?
+  statementDueAmount Decimal? @db.Decimal(18, 2)
+  minimumDueAmount Decimal? @db.Decimal(18, 2)
+  reminderDays Int?
   id               String                  @id @default(uuid())
   customerId       String
   customer         Customer                @relation(fields: [customerId], references: [id])
@@ -451,6 +458,13 @@ model CommissionRule {
 }
 
 model FinancialAccount {
+  statementDay Int?
+  paymentDueDay Int?
+  statementDate String?
+  paymentDueDate String?
+  statementDueAmount Decimal? @db.Decimal(18, 2)
+  minimumDueAmount Decimal? @db.Decimal(18, 2)
+  reminderDays Int?
   id                              String                        @id @default(uuid())
   accountCode                     String                        @unique
   accountName                     String

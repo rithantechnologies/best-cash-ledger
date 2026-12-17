@@ -1,3 +1,4 @@
+import { billingAudit, validateCardBilling } from '../finance/card-billing.dto.js';
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { AccountNature, AccountType, LedgerType, Prisma, ProviderSettlementStatus, RoleName } from '@prisma/client';
 import { FinancialValidationService } from '../finance/financial-validation.service.js';
@@ -30,6 +31,7 @@ export class AccountsService {
     if (actorRole !== RoleName.OWNER && Number(dto.openingBalance ?? 0) !== 0) {
       throw new ForbiddenException('Only the Owner can set an opening balance');
     }
+    validateCardBilling(dto, {}, dto.accountType === AccountType.OWNER_CREDIT_CARD);
     const accountName = dto.accountName.trim();
     if (!accountName) {
       throw new BadRequestException('Account name is required');
@@ -130,6 +132,7 @@ export class AccountsService {
             accountNature: account.accountNature,
             usageType: account.usageType,
             openingBalance: account.openingBalance.toString(),
+            ...billingAudit(account),
           },
         },
       });
@@ -203,6 +206,7 @@ export class AccountsService {
       include: { ledgerAccount: true },
     });
     if (!existing) throw new NotFoundException('Account not found');
+    validateCardBilling(dto, existing, existing.accountType === AccountType.OWNER_CREDIT_CARD);
     if (dto.accountName !== undefined) {
       const accountName = dto.accountName.trim();
       if (!accountName) {
@@ -269,6 +273,7 @@ export class AccountsService {
             accountReference: existing.accountReference,
             lastFourDigits: existing.lastFourDigits,
             creditLimit: existing.creditLimit?.toString() ?? null,
+            ...billingAudit(existing),
             usageType: existing.usageType,
           },
           newValues: {
@@ -278,6 +283,7 @@ export class AccountsService {
             accountReference: updated.accountReference,
             lastFourDigits: updated.lastFourDigits,
             creditLimit: updated.creditLimit?.toString() ?? null,
+            ...billingAudit(updated),
             usageType: updated.usageType,
           },
         },

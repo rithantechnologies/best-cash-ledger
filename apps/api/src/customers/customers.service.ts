@@ -1,3 +1,4 @@
+import { billingAudit, validateCardBilling } from '../finance/card-billing.dto.js';
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { AccountType, CustomerType, EntryType, PayableStatus, PaymentStatus, Prisma, RoleName, TransactionStatus, TransactionType } from '@prisma/client';
@@ -2230,6 +2231,7 @@ export class CustomersService {
   }
 
   addCard(customerId: string, dto: CreateCardDto, userId: string) {
+    validateCardBilling(dto);
     const demoEncrypted = dto.demoCardNumber ? this.encryptedSyntheticDemoNumber(dto.demoCardNumber) : null;
     return this.prisma.$transaction(async (tx) => {
       if (dto.cardNetworkId) {
@@ -2245,7 +2247,7 @@ export class CustomersService {
       await tx.auditLog.create({
         data: {
           userId, entityType: 'CUSTOMER_CARD', entityId: item.id, action: 'CREATE',
-          newValues: { customerId, bankName: item.bankName, cardType: item.cardType, cardNetworkId: item.cardNetworkId, lastFourDigits: item.lastFourDigits, nickname: item.nickname, synthetic: Boolean(demoEncrypted) },
+          newValues: { customerId, bankName: item.bankName, cardType: item.cardType, cardNetworkId: item.cardNetworkId, lastFourDigits: item.lastFourDigits, nickname: item.nickname, ...billingAudit(item), synthetic: Boolean(demoEncrypted) },
         },
       });
       return item;
@@ -2255,6 +2257,7 @@ export class CustomersService {
   async updateCard(id: string, dto: UpdateCardDto, userId: string) {
     const old = await this.prisma.customerCard.findUnique({ where: { id } });
     if (!old) throw new NotFoundException('Card not found');
+    validateCardBilling(dto, old);
     if (dto.lastFourDigits !== undefined && dto.lastFourDigits !== old.lastFourDigits && process.env.DEMO_CARD_COPY_ENABLED === 'true') {
       const existingDemo = await this.prisma.customerDemoCard.findUnique({ where: { customerCardId: id }, select: { id: true } });
       if (existingDemo) throw new BadRequestException('This demo card has a saved test number. Enter a replacement 16-digit dummy number in Edit Card to update its last four digits together.');
@@ -2268,8 +2271,8 @@ export class CustomersService {
       await tx.auditLog.create({
         data: {
           userId, entityType: 'CUSTOMER_CARD', entityId: id, action: 'UPDATE',
-          oldValues: { bankName: old.bankName, cardType: old.cardType, cardNetworkId: old.cardNetworkId, lastFourDigits: old.lastFourDigits, nickname: old.nickname },
-          newValues: { bankName: item.bankName, cardType: item.cardType, cardNetworkId: item.cardNetworkId, lastFourDigits: item.lastFourDigits, nickname: item.nickname },
+          oldValues: { bankName: old.bankName, cardType: old.cardType, cardNetworkId: old.cardNetworkId, lastFourDigits: old.lastFourDigits, nickname: old.nickname, ...billingAudit(old) },
+          newValues: { bankName: item.bankName, cardType: item.cardType, cardNetworkId: item.cardNetworkId, lastFourDigits: item.lastFourDigits, nickname: item.nickname, ...billingAudit(item) },
         },
       });
       return item;
