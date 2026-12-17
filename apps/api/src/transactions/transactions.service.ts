@@ -3986,6 +3986,27 @@ export class TransactionsService {
     userId: string,
     providedIdempotencyKey?: string,
   ) {
+    if (dto.sourceAccountId === dto.destinationAccountId) {
+      throw new BadRequestException(
+        'Source and destination accounts must be different',
+      );
+    }
+
+    // A payment to an owner card repays a liability, not another liquid asset.
+    const destinationType = await this.prisma.financialAccount.findUnique({
+      where: { id: dto.destinationAccountId },
+      select: { accountType: true },
+    });
+    if (destinationType?.accountType === AccountType.OWNER_CREDIT_CARD) {
+      return this.createCreditCardPayment({
+        creditCardAccountId: dto.destinationAccountId,
+        sourceAccountId: dto.sourceAccountId,
+        paymentAmount: dto.transferAmount,
+        referenceNumber: dto.referenceNumber,
+        notes: dto.notes,
+      }, userId, providedIdempotencyKey, dto.chargeAmount ?? 0);
+    }
+
     const idempotencyKey = await this.idempotency.key(
       TransactionType.INTERNAL_TRANSFER,
       userId,
@@ -3993,11 +4014,6 @@ export class TransactionsService {
       providedIdempotencyKey,
     );
     const requestedChargeAmount = dto.chargeAmount ?? 0;
-    if (dto.sourceAccountId === dto.destinationAccountId) {
-      throw new BadRequestException(
-        'Source and destination accounts must be different',
-      );
-    }
 
     return this.prisma.$transaction(async (tx) => {
       await this.validation.lockAccount(tx, dto.sourceAccountId);
@@ -5210,11 +5226,12 @@ export class TransactionsService {
     dto: CreateCreditCardPaymentDto,
     userId: string,
     providedIdempotencyKey?: string,
+    requestedChargeAmount = 0,
   ) {
     const idempotencyKey = await this.idempotency.key(
       TransactionType.OWNER_CC_PAYMENT,
       userId,
-      dto,
+      requestedChargeAmount > 0 ? { ...dto, chargeAmount: requestedChargeAmount } : dto,
       providedIdempotencyKey,
     );
 
@@ -5243,7 +5260,7 @@ export class TransactionsService {
         sourceAccount,
         dto.paymentAmount,
       );
-      const payoutChargeAmount = configuredPayoutCharge?.amount ?? 0;
+      const payoutChargeAmount = configuredPayoutCharge?.amount ?? requestedChargeAmount;
       const outstanding = await this.validation.balance(tx, cardAccount);
       await this.validation.ensureSufficientFunds(
         tx,
@@ -5281,26 +5298,30 @@ export class TransactionsService {
         },
       });
 
+      const walletSource = sourceAccount.accountType === AccountType.PROVIDER_WALLET;
       const payoutChargeLedger = payoutChargeAmount > 0
         ? await tx.ledgerAccount.findUnique({
-            where: { ledgerCode: 'SYS-PROVIDER-CHARGE' },
+            where: { ledgerCode: configuredPayoutCharge || walletSource
+              ? 'SYS-PROVIDER-CHARGE' : 'SYS-BANK-CHARGE' },
           })
         : null;
       if (payoutChargeAmount > 0 && !payoutChargeLedger) {
-        throw new Error('Provider payout charge ledger missing');
+        throw new NotFoundException('Credit-card payment charge ledger not found');
       }
-      if (payoutChargeAmount > 0 && configuredPayoutCharge) {
+      if (payoutChargeAmount > 0) {
         await tx.transactionCharge.create({
           data: {
             transactionId: transaction.id,
-            chargeType: 'PAYOUT',
+            chargeType: configuredPayoutCharge ? 'PAYOUT' : walletSource
+              ? 'WALLET' : sourceAccount.accountType === AccountType.BANK ? 'BANK' : 'TRANSFER',
             providerId: sourceAccount.providerId,
             sourceAccountId: sourceAccount.id,
-            providerPayoutChargeRuleId: configuredPayoutCharge.ruleId,
-            calculationType: configuredPayoutCharge.calculationType,
-            rate: new Prisma.Decimal(configuredPayoutCharge.rate),
+            providerPayoutChargeRuleId: configuredPayoutCharge?.ruleId ?? null,
+            calculationType: configuredPayoutCharge?.calculationType ?? CalculationType.FIXED,
+            rate: configuredPayoutCharge ? new Prisma.Decimal(configuredPayoutCharge.rate) : null,
             amount: new Prisma.Decimal(payoutChargeAmount),
-            notes: sourceAccount.accountName + ' payout charge',
+            notes: configuredPayoutCharge ? sourceAccount.accountName + ' payout charge'
+              : 'Credit-card payment transfer charge',
           },
         });
       }
